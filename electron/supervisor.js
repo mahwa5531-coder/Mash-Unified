@@ -185,18 +185,22 @@ async function showFatalRecoveryDialog({
   }
 }
 
-// 1. Ephemeral Port Allocation: tries standard loopback 8000 first, falls back to dynamic port
-function allocateEphemeralPort() {
+// 1. Ephemeral Port Allocation: tries loopback 8000 on initial boot, or skips directly to port 0 when respawning
+function allocateEphemeralPort({ skipDefault = false } = {}) {
   return new Promise((resolve) => {
-    const testSrv = netSocket.createServer();
-    testSrv.once('error', () => {
-      // Port 8000 in use: assign dynamic ephemeral port
+    const allocDynamic = () => {
       const dynamicSrv = netSocket.createServer();
       dynamicSrv.listen(0, '127.0.0.1', () => {
         const port = dynamicSrv.address().port;
         dynamicSrv.close(() => resolve(port));
       });
-    });
+    };
+    if (skipDefault) {
+      allocDynamic();
+      return;
+    }
+    const testSrv = netSocket.createServer();
+    testSrv.once('error', allocDynamic);
     testSrv.once('listening', () => {
       testSrv.close(() => resolve(8000));
     });
@@ -249,7 +253,7 @@ function terminateConnector() {
   currentAttemptId++;
   const proc = connectorProcess;
   connectorProcess = null;
-  if (!proc || proc.killed) return;
+  if (!proc || proc.killed || proc.exitCode !== null || proc.signalCode !== null) return;
   try {
     if (proc.stdin && !proc.stdin.destroyed) {
       proc.stdin.end();
@@ -406,6 +410,9 @@ async function launchAttempt(port, { isRespawn = false } = {}) {
 }
 
 async function launchBackendSupervisor(port, options = {}) {
+  // Set assigned port synchronously before queuing so preload.js never reads a stale default URL
+  assignedPort = port;
+  assignedApiUrl = `http://127.0.0.1:${port}`;
   return enqueueLifecycle(() => launchAttempt(port, options));
 }
 
@@ -413,7 +420,7 @@ async function restartBackendSupervisor({ isRespawn = false, allocateFreshPort =
   return enqueueLifecycle(async () => {
     const prevPort = assignedPort;
     if (resetAttempts) restartCount = 0;
-    const nextPort = allocateFreshPort ? await allocateEphemeralPort() : assignedPort;
+    const nextPort = allocateFreshPort ? await allocateEphemeralPort({ skipDefault: true }) : assignedPort;
     await launchAttempt(nextPort, { isRespawn });
     return { port: nextPort, apiUrl: assignedApiUrl, portChanged: nextPort !== prevPort };
   });

@@ -191,7 +191,7 @@ async def resolve_folder_endpoint(request: ResolveFolderRequest):
 _BLOCKED_OPEN_EXTENSIONS = frozenset({
     ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".wsh", ".com", ".msi", ".scr", ".pif", ".sh", ".bin",
-    ".lnk", ".url", ".hta", ".reg", ".msc", ".cpl", ".jar", ".py", ".pyw", ".chm", ".appref-ms",
+    ".lnk", ".url", ".hta", ".reg", ".msc", ".cpl", ".appref-ms",
 })
 
 

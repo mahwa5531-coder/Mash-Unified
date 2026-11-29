@@ -9,17 +9,12 @@ const { app, ipcMain, shell, dialog } = require('electron');
 const BLOCKED_EXTENSIONS = new Set([
   '.exe', '.bat', '.cmd', '.ps1', '.vbs', '.vbe', '.js', '.jse',
   '.wsf', '.wsh', '.com', '.msi', '.scr', '.pif', '.sh', '.bin',
-  '.lnk', '.url', '.hta', '.reg', '.msc', '.cpl', '.jar', '.py', '.pyw', '.chm', '.appref-ms',
+  '.lnk', '.url', '.hta', '.reg', '.msc', '.cpl', '.appref-ms',
 ]);
 
-function isTrustedSender(event, getMainWindow) {
+function isTrustedMainFrame(event, getMainWindow) {
   const win = getMainWindow?.();
-  return Boolean(
-    win &&
-    !win.isDestroyed() &&
-    event?.sender === win.webContents &&
-    event?.senderFrame === win.webContents.mainFrame
-  );
+  return Boolean(win && !win.isDestroyed() && event?.sender === win.webContents && event?.senderFrame === win.webContents.mainFrame);
 }
 
 function registerIpcHandlers({
@@ -30,23 +25,19 @@ function registerIpcHandlers({
   terminateConnector,
 }) {
   ipcMain.on('mash-get-api-url', (event) => {
-    event.returnValue = isTrustedSender(event, getMainWindow) ? getAssignedApiUrl() : null;
+    event.returnValue = getAssignedApiUrl();
   });
 
   ipcMain.on('mash-get-backend-status', (event) => {
-    if (!isTrustedSender(event, getMainWindow)) {
-      event.returnValue = { status: 'error', port: 0 };
-      return;
-    }
     event.returnValue = getBackendStatus ? getBackendStatus() : { status: 'ready', port: 8000 };
   });
 
   ipcMain.on('mash-get-version', (event) => {
-    event.returnValue = isTrustedSender(event, getMainWindow) ? app.getVersion() : '';
+    event.returnValue = app.getVersion();
   });
 
   ipcMain.handle('mash-select-folder', async (event) => {
-    if (!isTrustedSender(event, getMainWindow)) return null;
+    if (!isTrustedMainFrame(event, getMainWindow)) return null;
     const win = getMainWindow();
     const result = await dialog.showOpenDialog(win, {
       properties: ['openDirectory', 'createDirectory'],
@@ -59,22 +50,16 @@ function registerIpcHandlers({
   });
 
   ipcMain.on('window-is-maximized', (event) => {
-    if (!isTrustedSender(event, getMainWindow)) {
-      event.returnValue = false;
-      return;
-    }
     const win = getMainWindow();
     event.returnValue = win ? win.isMaximized() : false;
   });
 
-  ipcMain.on('window-minimize', (event) => {
-    if (!isTrustedSender(event, getMainWindow)) return;
+  ipcMain.on('window-minimize', () => {
     const win = getMainWindow();
     if (win) win.minimize();
   });
 
-  ipcMain.on('window-maximize', (event) => {
-    if (!isTrustedSender(event, getMainWindow)) return;
+  ipcMain.on('window-maximize', () => {
     const win = getMainWindow();
     if (!win) return;
     if (win.isMaximized()) {
@@ -84,14 +69,13 @@ function registerIpcHandlers({
     }
   });
 
-  ipcMain.on('window-close', (event) => {
-    if (!isTrustedSender(event, getMainWindow)) return;
+  ipcMain.on('window-close', () => {
     const win = getMainWindow();
     if (win) win.close();
   });
 
   ipcMain.handle('mash-open-path', async (event, targetPath) => {
-    if (!isTrustedSender(event, getMainWindow)) return 'Unauthorized IPC sender';
+    if (!isTrustedMainFrame(event, getMainWindow)) return 'Unauthorized IPC sender';
     if (!targetPath || typeof targetPath !== 'string') return 'Invalid path';
     try {
       if (targetPath.trim().startsWith('\\\\')) {
@@ -120,7 +104,7 @@ function registerIpcHandlers({
   });
 
   ipcMain.on('mash-restart-and-install', (event) => {
-    if (!isTrustedSender(event, getMainWindow)) return;
+    if (!isTrustedMainFrame(event, getMainWindow)) return;
     saveWindowStateSync();
     terminateConnector();
     if (app.isPackaged) {

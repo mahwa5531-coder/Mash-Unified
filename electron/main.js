@@ -59,6 +59,7 @@ function notifyMainWindow(channel, payload) {
 }
 
 function beginShutdown() {
+  if (isAppQuitting) return;
   isAppQuitting = true;
   setSupervisorQuitting(true);
   saveWindowStateSync();
@@ -128,21 +129,17 @@ app.whenReady().then(async () => {
     }
   );
 
-  // Restrict browser permissions to clipboard & fullscreen exclusively for Mash's own origin
+  // Allow clipboard & fullscreen inside mainWindow (including inline PDF iframe); deny risky device permissions
   const ALLOWED_WEB_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
-  const isMashWebOrigin = (originUrl, webContents) => {
+  const isMainWindowWebContents = (webContents) => {
     const win = getMainWindow();
-    if (webContents && win && !win.isDestroyed() && webContents !== win.webContents) return false;
-    if (!originUrl) return false;
-    if (originUrl.startsWith('app://mash')) return true;
-    return !app.isPackaged && Boolean(process.env.MASH_DEV_URL) && originUrl.startsWith(process.env.MASH_DEV_URL);
+    return Boolean(win && !win.isDestroyed() && (!webContents || webContents === win.webContents));
   };
-  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) =>
-    ALLOWED_WEB_PERMISSIONS.has(permission) && isMashWebOrigin(requestingOrigin, webContents)
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) =>
+    ALLOWED_WEB_PERMISSIONS.has(permission) && isMainWindowWebContents(webContents)
   );
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const reqUrl = details?.requestingUrl || webContents?.getURL?.() || '';
-    callback(ALLOWED_WEB_PERMISSIONS.has(permission) && isMashWebOrigin(reqUrl, webContents));
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    callback(ALLOWED_WEB_PERMISSIONS.has(permission) && isMainWindowWebContents(webContents));
   });
 
   // Register native IPC listeners
@@ -188,6 +185,7 @@ app.whenReady().then(async () => {
     if (app.isPackaged) {
       try {
         const { autoUpdater } = require('electron-updater');
+        autoUpdater.on('error', (err) => log.info('[AutoUpdater] background error:', err?.message || err));
         for (const [eventName, channel, mapPayload] of [
           ['download-progress', 'mash-update-downloading', (p) => ({ progress: Math.round(p.percent) })],
           ['update-downloaded', 'mash-update-ready', (info) => ({ version: info?.version })],
