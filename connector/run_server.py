@@ -28,6 +28,46 @@ if mash_user_env.is_dir() and str(mash_user_env) not in sys.path:
     sys.path.append(str(mash_user_env))
 
 
+def _forward_pip_to_uv(pip_args: list[str]) -> None:
+    """Forward `python -m pip ...` to bundled uv.exe so installs work on clean PCs.
+
+    ponytail: pip module isn't bundled by PyInstaller. uv.exe is bundled in bin/.
+    Only intercepts install subcommand to target %LOCALAPPDATA%\\Mash\\python_env.
+    Non-install subcommands (list, show, freeze) are forwarded as-is.
+    """
+    import subprocess
+
+    if getattr(sys, "frozen", False):
+        # ponytail: frozen layout is connector\_internal\nexau\bin\uv.exe
+        bin_dir = Path(sys.executable).parent / "_internal" / "nexau" / "bin"
+    else:
+        bin_dir = Path(__file__).parent.parent / "NexAU" / "bin"
+
+    uv = bin_dir / ("uv.exe" if sys.platform == "win32" else "uv")
+    if not uv.is_file():
+        print(f"Error: uv not found at {uv}", file=sys.stderr)
+        sys.exit(1)
+
+    env = os.environ.copy()
+    env["UV_PYTHON"] = str(Path(sys.executable))
+    env["UV_PYTHON_DOWNLOADS"] = "never"
+
+    cmd = [str(uv), "pip"] + list(pip_args)
+
+    # For install, ensure --target points to user env
+    if pip_args and pip_args[0] == "install" and "--target" not in pip_args:
+        py_env = (
+            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Mash" / "python_env"
+            if sys.platform == "win32"
+            else Path.home() / ".local" / "share" / "mash" / "python_env"
+        )
+        py_env.mkdir(parents=True, exist_ok=True)
+        cmd.extend(["--target", str(py_env)])
+
+    result = subprocess.run(cmd, env=env)
+    sys.exit(result.returncode)
+
+
 def _run_cli(args: list[str]) -> None:
     """Execute code or scripts using CPython standard library runpy/exec without loading uvicorn."""
     if args and args[0] == "--python":
@@ -59,6 +99,9 @@ def _run_cli(args: list[str]) -> None:
 
     if args[0] == "-m":
         mod = args[1] if len(args) > 1 else ""
+        # ponytail: pip isn't bundled by PyInstaller — forward to uv.exe
+        if mod == "pip":
+            _forward_pip_to_uv(args[2:])
         sys.argv = [mod] + args[2:]
         import runpy
 

@@ -2,9 +2,13 @@
 BIN_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 MASH_PY_ENV="${LOCALAPPDATA:-$HOME/.local/share/mash}/python_env"
 mkdir -p "$MASH_PY_ENV" 2>/dev/null
+# ponytail: point uv at bundled python so it never hunts for system Python
+BUNDLED_PY="$BIN_DIR/../python"
+[ -x "$BUNDLED_PY" ] && export UV_PYTHON="$BUNDLED_PY"
+export UV_PYTHON_DOWNLOADS=never
 if [ "$1" = "install" ]; then
     shift
-    exec "$BIN_DIR/uv" pip install --python-version 3.13 --target "$MASH_PY_ENV" "$@"
+    exec "$BIN_DIR/uv" pip install --target "$MASH_PY_ENV" "$@"
 else
     exec "$BIN_DIR/uv" pip "$@"
 fi
