@@ -1,38 +1,13 @@
 type: tool
 name: view_file
 description: |
-  View the contents of a file from the local filesystem. This tool supports source code/text files, directories, spreadsheets (.xlsx, .xls, .csv, .tsv), visual media (images & video), and PDF documents.
+  Read the contents of a file or list a directory. Supports text/code, spreadsheets (.xlsx, .xls, .csv, .tsv), PDFs, images, and directories.
 
-  SUPPORTED FILE TYPES:
-  - Text & Source Code: All plain text, code (.py, .ts, .js, .sql), JSON, YAML, Markdown, XML, config files.
-    - 1-indexed line numbers. Specify StartLine and EndLine to view specific line ranges (up to 800 lines per call).
-    - If unbounded, defaults to the first 100 lines.
-    - If content exceeds 46KB, use ContentOffset to paginate through raw bytes.
-  - PDF Documents (.pdf):
-    - Ingests all PDF documents via hybrid visual/text extraction (renders visual pages to 200 DPI images for multimodal perception).
-    - Specify StartLine and EndLine to view specific page ranges (e.g. StartLine=1, EndLine=20).
-    - ALWAYS call view_file directly for PDF documents; NEVER write custom scripts to parse PDFs.
-  - Spreadsheets & Tabular Data (.xlsx, .xls, .csv, .tsv):
-    - Automatically parses layout and renders a spatial Markdown preview for orientation.
-    - Pass sheet_name='<Name>' to inspect a specific Excel sheet directly.
-  - Images & Video (.png, .jpg, .jpeg, .webp, .bmp, .svg, .gif, .mp4, etc.):
-    - Delivered directly as multimodal visual image/video blocks.
-  - Directories:
-    - Lists folder structure and child files.
-
-  UNSUPPORTED FILE TYPES (DO NOT CALL view_file FOR THESE):
-  - Binary Columnar Datasets (.parquet, .feather, .arrow):
-    - NOT supported by view_file. Use run_shell_command with Python / DuckDB (e.g. `python -c "import duckdb; print(duckdb.read_parquet('file.parquet'))"`).
-  - Databases (.sqlite, .db, .duckdb):
-    - NOT supported by view_file. Use run_shell_command with sqlite3 or Python duckdb.
-  - Office Documents (.docx, .doc, .pptx, .ppt):
-    - NOT supported by view_file. Use run_shell_command with Python libraries (docx2txt, python-pptx) to extract text or convert pages to PNG, then inspect via view_file.
-  - Compressed Archives (.zip, .tar, .gz, .7z, .rar):
-    - NOT supported by view_file. Use run_shell_command with tar/unzip or Python zipfile.
-  - Compiled Binaries (.exe, .dll, .so, .dylib, .pyc, .bin, .iso):
-    - NOT supported.
-  - Audio Files (.mp3, .wav, .aac, .flac):
-    - NOT supported.
+  - Text & Code: 1-indexed `StartLine`/`EndLine` (up to 800 lines or 46KB per call; defaults to first 100 lines). Use `ContentOffset` to paginate beyond 46KB.
+  - PDFs (.pdf): Hybrid text/visual extraction. Pass `StartLine`/`EndLine` as 1-based page numbers (defaults to pages 1-10). For bulk data extraction across large multi-page PDFs, use `run_shell_command`.
+  - Spreadsheets (.xlsx, .xls, .csv, .tsv): Renders a Markdown preview; pass `sheet_name` for a specific Excel sheet.
+  - Images & Directories: Images are returned visually; directories list child entries.
+  - Unsupported binary/archive/Office formats (e.g. .docx, .pptx, .parquet, .sqlite, .zip): Use `run_shell_command` instead.
 
 input_schema:
   type: object
