@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, screen, shell } = require('electron');
 const { getWindowStateFilePath, getPreloadPath } = require('./paths');
-const { showFatalRecoveryDialog } = require('./supervisor');
+const { showFatalRecoveryDialog, getAssignedApiUrl } = require('./supervisor');
 
 let log = console;
 try {
@@ -311,12 +311,37 @@ async function createMainWindow() {
     recoverOrPromptRenderer('The workspace display process exited unexpectedly. Restarting Mash usually resolves this.');
   });
 
-  // Open external links (such as Google OAuth) in the system browser
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http:') || url.startsWith('https:')) {
-      shell.openExternal(url);
+  const isAllowedAppUrl = (rawUrl) => {
+    if (!rawUrl) return false;
+    if (rawUrl.startsWith('app://mash/')) return true;
+    if (!app.isPackaged && process.env.MASH_DEV_URL) {
+      try {
+        return new URL(rawUrl).origin === new URL(process.env.MASH_DEV_URL).origin;
+      } catch (_) {}
     }
-    // Hardening (QA-BUG-3): deny all child window popups regardless of protocol
+    return false;
+  };
+
+  // Prevent accidental or dragged navigation away from Mash's app shell while permitting local PDF iframe loads
+  mainWindow.webContents.on('will-navigate', (event, legacyUrl) => {
+    const navUrl = event?.url || legacyUrl || '';
+    const isMainFrame = event?.frame ? event.frame === mainWindow.webContents.mainFrame : event?.isMainFrame !== false;
+    if (isAllowedAppUrl(navUrl)) return;
+    if (!isMainFrame) {
+      const apiUrl = getAssignedApiUrl();
+      if (apiUrl && navUrl.startsWith(`${apiUrl}/files/content`)) return;
+    }
+    event.preventDefault();
+  });
+
+  // Open safe http(s) links (e.g. Google OAuth, docs) in the system browser; deny all child popups
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(parsed.toString());
+      }
+    } catch (_) {}
     return { action: 'deny' };
   });
 

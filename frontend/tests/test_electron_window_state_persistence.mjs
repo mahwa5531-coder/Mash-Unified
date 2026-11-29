@@ -7,6 +7,7 @@
 
 import assert from 'node:assert';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import pkg from '../node_modules/@playwright/test/index.js';
 const { _electron: electron } = pkg;
@@ -17,15 +18,15 @@ console.log('[*] Starting Electron Window State Persistence E2E Test...');
   let app1;
   let app2;
   let app3;
+  const tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mash-winstate-e2e-'));
+  const childEnv = { ...process.env, NODE_ENV: 'test' };
+  delete childEnv.MASH_DEV_URL;
+
   try {
     console.log('\n--- Phase 1: Launching First Electron Instance ---');
     app1 = await electron.launch({
-      args: ['electron/main.js'],
-      env: {
-        ...process.env,
-        NODE_ENV: 'test',
-        MASH_DEV_URL: 'http://127.0.0.1:3000',
-      },
+      args: ['electron/main.js', `--user-data-dir=${tempUserDataDir}`],
+      env: childEnv,
     });
 
     const page1 = await app1.firstWindow();
@@ -129,12 +130,8 @@ console.log('[*] Starting Electron Window State Persistence E2E Test...');
     // 8. Relaunch app2 to verify persistent restoration
     console.log('\n--- Phase 3: Relaunching Electron to Verify Cold-Start Restoration ---');
     app2 = await electron.launch({
-      args: ['electron/main.js'],
-      env: {
-        ...process.env,
-        NODE_ENV: 'test',
-        MASH_DEV_URL: 'http://127.0.0.1:3000',
-      },
+      args: ['electron/main.js', `--user-data-dir=${tempUserDataDir}`],
+      env: childEnv,
     });
 
     const page2 = await app2.firstWindow();
@@ -167,12 +164,8 @@ console.log('[*] Starting Electron Window State Persistence E2E Test...');
     app2 = null;
 
     app3 = await electron.launch({
-      args: ['electron/main.js'],
-      env: {
-        ...process.env,
-        NODE_ENV: 'test',
-        MASH_DEV_URL: 'http://127.0.0.1:3000',
-      },
+      args: ['electron/main.js', `--user-data-dir=${tempUserDataDir}`],
+      env: childEnv,
     });
 
     const page3 = await app3.firstWindow();
@@ -224,5 +217,6 @@ console.log('[*] Starting Electron Window State Persistence E2E Test...');
     if (app3) {
       try { await app3.close(); } catch (_) {}
     }
+    fs.rmSync(tempUserDataDir, { recursive: true, force: true });
   }
 })();

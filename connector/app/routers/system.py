@@ -188,6 +188,13 @@ async def resolve_folder_endpoint(request: ResolveFolderRequest):
     return {"status": "error", "message": f"Folder '{name}' could not be resolved to an existing directory on disk. Please select folder using the system file browser."}
 
 
+_BLOCKED_OPEN_EXTENSIONS = frozenset({
+    ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
+    ".wsf", ".wsh", ".com", ".msi", ".scr", ".pif", ".sh", ".bin",
+    ".lnk", ".url", ".hta", ".reg", ".msc", ".cpl", ".jar", ".py", ".pyw", ".chm", ".appref-ms",
+})
+
+
 class OpenFileRequest(BaseModel):
     file_path: str
     session_id: str | None = None
@@ -197,13 +204,14 @@ class OpenFileRequest(BaseModel):
 async def open_system_file(request: OpenFileRequest):
     """Open a local file or directory with the host operating system's registered application."""
     import os
-    import re
     import subprocess
     import sys
     from app.paths import normalize_local_path, validate_safe_id
     from app.workspace import is_path_in_base_roots
 
     clean_path = normalize_local_path(request.file_path)
+    if clean_path.startswith("\\\\") or request.file_path.strip().startswith("\\\\"):
+        return {"status": "error", "message": "Network UNC paths are prohibited."}
 
     if request.session_id:
         try:
@@ -259,6 +267,10 @@ async def open_system_file(request: OpenFileRequest):
 
     if not is_allowed:
         return {"status": "error", "message": f"Access denied: Path '{clean_path}' is outside allowed application workspace roots."}
+
+    # Check both raw requested path and resolved symlink target extension against blocked binaries/scripts
+    if Path(clean_path).suffix.lower() in _BLOCKED_OPEN_EXTENSIONS or p.suffix.lower() in _BLOCKED_OPEN_EXTENSIONS:
+        return {"status": "error", "message": "Execution of executable binaries or scripts is prohibited."}
 
     try:
         if sys.platform == "win32":

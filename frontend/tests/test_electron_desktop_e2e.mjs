@@ -1,6 +1,9 @@
 // End-to-end Electron Desktop mode verification test
 // Launches real Electron runtime and tests desktop bridges, preload APIs, and native mode flags.
 import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import pkg from '../node_modules/@playwright/test/index.js';
 const { _electron: electron } = pkg;
 
@@ -8,14 +11,14 @@ console.log('[*] Launching real Electron desktop application...');
 
 (async () => {
   let app;
+  const tempUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mash-electron-e2e-'));
+  const childEnv = { ...process.env, NODE_ENV: 'test' };
+  delete childEnv.MASH_DEV_URL;
+
   try {
     app = await electron.launch({
-      args: ['electron/main.js'],
-      env: {
-        ...process.env,
-        NODE_ENV: 'test',
-        MASH_DEV_URL: 'http://127.0.0.1:3000',
-      },
+      args: ['electron/main.js', `--user-data-dir=${tempUserDataDir}`],
+      env: childEnv,
     });
 
     console.log('  [PASS] 1. Electron process launched successfully.');
@@ -25,6 +28,8 @@ console.log('[*] Launching real Electron desktop application...');
 
     // Wait for DOM
     await page.waitForLoadState('domcontentloaded');
+    const url = page.url();
+    assert.ok(url.startsWith('app://mash/'), `Expected app://mash URL, got ${url}`);
 
     // 1. Verify window.__MASH_DESKTOP__
     const isDesktop = await page.evaluate(() => window.__MASH_DESKTOP__?.isDesktop);
@@ -65,5 +70,6 @@ console.log('[*] Launching real Electron desktop application...');
       await app.close();
       console.log('  [*] Electron desktop application closed cleanly.');
     }
+    fs.rmSync(tempUserDataDir, { recursive: true, force: true });
   }
 })();

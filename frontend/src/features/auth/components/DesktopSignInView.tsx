@@ -20,6 +20,23 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const transitionTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const didNotifySuccessRef = useRef(false);
+
+  const notifyAuthSuccessOnce = useCallback((user: AuthUser) => {
+    if (didNotifySuccessRef.current) return;
+    didNotifySuccessRef.current = true;
+    onAuthSuccess(user);
+  }, [onAuthSuccess]);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) {
+        clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Stop polling helper
   const stopPolling = useCallback(() => {
@@ -39,9 +56,10 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
         setAuthUser(user);
         setMode('authenticated');
         setAuthError(null);
-        // Automatically transition into the workspace without forcing manual Next click!
-        setTimeout(() => {
-          onAuthSuccess(user);
+        // Automatically transition into the workspace without forcing manual Next click
+        if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = setTimeout(() => {
+          notifyAuthSuccessOnce(user);
         }, 400);
         return true;
       }
@@ -49,18 +67,17 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
       // Backend request error
     }
     return false;
-  }, [stopPolling, onAuthSuccess]);
+  }, [stopPolling, notifyAuthSuccessOnce]);
 
   // Window focus listener: auto-check auth immediately when returning from browser login
   useEffect(() => {
+    if (!isAuthorizing || mode === 'authenticated') return;
     const handleWindowFocus = () => {
-      if (mode !== 'authenticated') {
-        checkAuthStatus();
-      }
+      void checkAuthStatus();
     };
     window.addEventListener('focus', handleWindowFocus);
     return () => window.removeEventListener('focus', handleWindowFocus);
-  }, [mode, checkAuthStatus]);
+  }, [isAuthorizing, mode, checkAuthStatus]);
 
   // Background polling while authorizing in browser
   useEffect(() => {
@@ -94,14 +111,16 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     setAuthError(null);
     let cloudGatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL;
     if (!cloudGatewayUrl) {
-      try {
-        const res = await safeFetch(`${BASE_URL}/api/auth/config`);
-        if (res.ok) {
+      const res = await safeFetch(`${BASE_URL}/api/auth/config`);
+      if (res.status === 503) {
+        setAuthError("Unable to reach local MASH connector. Ensure backend is running.");
+        return;
+      }
+      if (res.ok) {
+        try {
           const cfg = await res.json();
           if (cfg.gateway_url) cloudGatewayUrl = cfg.gateway_url;
-        }
-      } catch {
-        setAuthError("Unable to reach local MASH connector. Ensure backend is running.");
+        } catch {}
       }
     }
 
@@ -128,7 +147,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
   // Next button handler: enters the workspace when authenticated
   const handleNext = () => {
     if (authUser && authUser.authenticated) {
-      onAuthSuccess(authUser);
+      notifyAuthSuccessOnce(authUser);
     }
   };
 
@@ -136,12 +155,12 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && mode === 'authenticated' && authUser) {
-        onAuthSuccess(authUser);
+        notifyAuthSuccessOnce(authUser);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mode, authUser, onAuthSuccess]);
+  }, [mode, authUser, notifyAuthSuccessOnce]);
 
   return (
     <div className={cn("flex flex-col min-h-screen w-full items-center justify-between bg-[#0e0e11] text-white p-6 sm:p-10 font-sans select-none", className)}>

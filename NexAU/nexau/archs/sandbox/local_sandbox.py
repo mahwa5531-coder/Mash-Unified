@@ -199,8 +199,9 @@ class LocalSandbox(BaseSandbox):
         base.setdefault("PYTHONIOENCODING", "utf-8")
         base.setdefault("PYTHONUTF8", "1")
 
-        # Strip toxic PYTHONHOME from parent environment to prevent cross-version crashes
-        base.pop("PYTHONHOME", None)
+        # Strip toxic/privileged parent variables (cross-version PYTHONHOME and desktop IPC token)
+        for blocked_env in ("PYTHONHOME", "MASH_IPC_TOKEN", "MASH_WATCH_PARENT_STDIN"):
+            base.pop(blocked_env, None)
 
         # Append bundled tools directory (rg, uv, pip shim) and bundled python to PATH without shadowing host tools
         curr_path = base.get("PATH", "")

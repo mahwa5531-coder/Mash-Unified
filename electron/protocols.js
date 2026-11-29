@@ -11,8 +11,13 @@ const MIME_TYPES = {
   '.js': 'text/javascript',
   '.css': 'text/css',
   '.json': 'application/json',
+  '.map': 'application/json',
+  '.txt': 'text/plain; charset=utf-8',
+  '.pdf': 'application/pdf',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
@@ -85,8 +90,8 @@ function registerCustomProtocolHandlers() {
         return new Response('Forbidden', { status: 403 });
       }
 
-      // Read via Node fs (which penetrates app.asar transparently)
-      const data = fs.readFileSync(resolvedTarget);
+      // Read via Node async fs (which penetrates app.asar without blocking main thread)
+      const data = await fs.promises.readFile(resolvedTarget);
       const ext = path.extname(target).toLowerCase();
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
       return new Response(data, {

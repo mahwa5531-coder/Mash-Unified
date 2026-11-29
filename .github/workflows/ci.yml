@@ -52,6 +52,16 @@ jobs:
       - name: Run Frontend Test Suite
         run: npm --prefix frontend test
 
+      - name: Verify Electron Main & Preload Syntax
+        run: |
+          for f in electron/*.js; do node --check "$f"; done
+
+      - name: Install Playwright Chromium for E2E
+        run: npx --prefix frontend playwright install chromium
+
+      - name: Run Playwright Desktop UI E2E Workflows
+        run: npm --prefix frontend run test:e2e
+
   python-backend:
     name: Python Backend (NexAU & Connector)
     runs-on: ubuntu-latest
@@ -62,7 +72,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.13'
           cache: 'pip'
 
       - name: Install dependencies
@@ -98,9 +108,17 @@ jobs:
             connector/tests/test_desktop_cloud_api_integration.py \
             connector/tests/test_projects_and_auth_hardening.py \
             connector/tests/test_security_boundaries.py \
+            connector/tests/test_security_adversarial.py \
+            connector/tests/test_adversarial_nexau_permissions.py \
             connector/tests/test_tasks_api.py \
             connector/tests/test_file_access_boundaries.py \
             connector/tests/test_desktop_attached_file_authorization.py \
+            connector/tests/test_workspace_containment_and_isolation.py \
+            connector/tests/test_storage_scaffold.py \
+            connector/tests/test_file_viewers_contract.py \
+            connector/tests/test_permission_modes_and_approval.py \
+            connector/tests/test_concurrent_sse_streams.py \
+            connector/tests/test_upload_size_limit.py \
             connector/tests/test_ui_backend_endpoints.py \
             connector/tests/test_clean_title_and_tags.py \
             connector/tests/test_atomic_session_deletion.py \

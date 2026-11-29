@@ -111,6 +111,11 @@ export function ExcelViewerCard({
           });
           return;
         }
+        // Do not bypass Electron security rejections via the HTTP fallback endpoint
+        if (/prohibited/i.test(errorMsg)) {
+          setStatusFeedback({ type: 'error', message: errorMsg });
+          return;
+        }
       }
 
       // 2. Loopback to Desktop Connector system router

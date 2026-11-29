@@ -36,16 +36,16 @@ const {
 } = require('./windowManager');
 const { registerIpcHandlers } = require('./ipcHandlers');
 
-// 1. Privileged scheme and deep link protocol registration
+// 1. Privileged scheme registration must run before app.whenReady()
 registerPrivilegedSchemes();
-setupDefaultProtocolClient();
 
-// 2. Single Instance Mutex: prevent duplicate processes locking SQLite
+// 2. Single Instance Mutex: prevent duplicate processes locking SQLite before registering protocol client
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
   process.exit(0);
 }
+setupDefaultProtocolClient();
 
 let isAppQuitting = false;
 let relaunchOnQuit = false;
@@ -128,6 +128,23 @@ app.whenReady().then(async () => {
     }
   );
 
+  // Restrict browser permissions to clipboard & fullscreen exclusively for Mash's own origin
+  const ALLOWED_WEB_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
+  const isMashWebOrigin = (originUrl, webContents) => {
+    const win = getMainWindow();
+    if (webContents && win && !win.isDestroyed() && webContents !== win.webContents) return false;
+    if (!originUrl) return false;
+    if (originUrl.startsWith('app://mash')) return true;
+    return !app.isPackaged && Boolean(process.env.MASH_DEV_URL) && originUrl.startsWith(process.env.MASH_DEV_URL);
+  };
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) =>
+    ALLOWED_WEB_PERMISSIONS.has(permission) && isMashWebOrigin(requestingOrigin, webContents)
+  );
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const reqUrl = details?.requestingUrl || webContents?.getURL?.() || '';
+    callback(ALLOWED_WEB_PERMISSIONS.has(permission) && isMashWebOrigin(reqUrl, webContents));
+  });
+
   // Register native IPC listeners
   registerIpcHandlers({
     getMainWindow,
@@ -153,14 +170,19 @@ app.whenReady().then(async () => {
     const port = await allocateEphemeralPort();
     // Launch backend supervisor asynchronously in background without blocking UI
     // ponytail: window renders immediately (< 1.0s); backend sidecar connects concurrently
-    const supervisorPromise = launchBackendSupervisor(port).catch((err) => {
-      log.error('[Supervisor] Background connector launch failed:', err?.message || err);
-    });
+    const supervisorPromise = launchBackendSupervisor(port)
+      .then(() => true)
+      .catch((err) => {
+        log.error('[Supervisor] Background connector launch failed:', err?.message || err);
+        return false;
+      });
     await openOrFocusMainWindow();
 
     const coldDeepLink = process.argv.find((arg) => arg.startsWith('mash://'));
     if (coldDeepLink) {
-      supervisorPromise.then(() => forwardDeepLinkToConnector(coldDeepLink));
+      supervisorPromise.then((launched) => {
+        if (launched) forwardDeepLinkToConnector(coldDeepLink);
+      });
     }
 
     if (app.isPackaged) {

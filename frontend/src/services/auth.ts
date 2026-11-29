@@ -92,6 +92,7 @@ export async function fetchAuthMe(fresh = false): Promise<AuthUser | null> {
   try {
     const url = fresh ? `${BASE_URL}/api/auth/me?fresh=true` : `${BASE_URL}/api/auth/me`;
     const res = await safeFetch(url);
+    if (res.status === 401) return { authenticated: false };
     if (!res.ok) return null;
     const data = await res.json();
     if (data?.auth_expired && typeof window !== 'undefined') {

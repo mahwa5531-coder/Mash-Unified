@@ -146,7 +146,10 @@ async def lifespan(app: FastAPI):
     engine = init_engine(f"sqlite+aiosqlite:///{get_database_path()}")
     await engine.setup_models([ProjectModel])
 
+    # Move IPC capability token out of process env while running so agent/MCP subprocesses cannot inherit it.
+    ipc_token = os.environ.pop("MASH_IPC_TOKEN", "")
     app.state.engine = engine
+    app.state.ipc_token = ipc_token
     app.state.sse_server = None
     app.state.session_manager = None
     app.state.warmup_error = None
@@ -156,6 +159,9 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if ipc_token and not os.environ.get("MASH_IPC_TOKEN"):
+            os.environ["MASH_IPC_TOKEN"] = ipc_token
+        app.state.ipc_token = ""
         warmup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await warmup_task
@@ -183,7 +189,7 @@ class _IpcTokenMiddleware(BaseHTTPMiddleware):
     """Require per-launch X-Mash-Token from Electron when MASH_IPC_TOKEN is active."""
 
     async def dispatch(self, request: Request, call_next):
-        expected = os.getenv("MASH_IPC_TOKEN", "")
+        expected = os.getenv("MASH_IPC_TOKEN", "") or getattr(request.app.state, "ipc_token", "")
         if expected and request.method != "OPTIONS" and request.url.path not in _PUBLIC_LOCAL_PATHS:
             provided = request.headers.get("x-mash-token", "")
             if not provided or not hmac.compare_digest(provided, expected):

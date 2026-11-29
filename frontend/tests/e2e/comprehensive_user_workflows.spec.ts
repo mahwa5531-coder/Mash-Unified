@@ -166,7 +166,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await page.goto('/');
 
     // 1. Verify WindowTitleBar (Desktop window frame)
-    await expect(page.getByText('MASH', { exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('MASH', { exact: true }).first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('button', { name: 'Minimize' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Maximize' })).toBeVisible();
 

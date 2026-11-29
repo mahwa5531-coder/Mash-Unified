@@ -45,6 +45,8 @@ def test_desktop_lifecycle_end_to_end():
     env["HOST"] = "127.0.0.1"
     env["PYTHONUNBUFFERED"] = "1"
     env["MASH_BYPASS_AUTH"] = "1"
+    ipc_token = "e2e_test_ipc_token"
+    env["MASH_IPC_TOKEN"] = ipc_token
     
     if use_binary:
         cmd = [str(connector_exe)]
@@ -92,23 +94,41 @@ def test_desktop_lifecycle_end_to_end():
                 
         assert healthy, "Backend failed to become healthy within 20 seconds"
         
-        # 3. Verify Dynamic CORS Header Negotiation
-        print("[*] Testing dynamic CORS header negotiation...")
-        req = urllib.request.Request(
+        # 3. Verify CORS Policy (frozen binary strictly accepts app://mash; dev allows loopback)
+        print("[*] Testing CORS origin boundary...")
+        req_app = urllib.request.Request(
             f"http://127.0.0.1:{port}/health",
-            headers={"Origin": f"http://127.0.0.1:{port}"}
+            headers={"Origin": "app://mash"}
         )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
-            cors_header = resp.headers.get("access-control-allow-origin")
-            print(f"[OK] CORS response header: {cors_header}")
-            assert cors_header in (f"http://127.0.0.1:{port}", "*"), f"Unexpected CORS: {cors_header}"
-            
-        # 4. Verify Auth Endpoint Functionality
-        print("[*] Testing Auth API...")
+        with urllib.request.urlopen(req_app, timeout=2.0) as resp:
+            cors_app = resp.headers.get("access-control-allow-origin")
+            print(f"[OK] CORS response for app://mash: {cors_app}")
+            assert cors_app == "app://mash", f"Expected app://mash CORS, got {cors_app}"
+
+        if use_binary:
+            req_loopback = urllib.request.Request(
+                f"http://127.0.0.1:{port}/health",
+                headers={"Origin": f"http://127.0.0.1:{port}"}
+            )
+            with urllib.request.urlopen(req_loopback, timeout=2.0) as resp:
+                cors_loop = resp.headers.get("access-control-allow-origin")
+                print(f"[OK] Frozen CORS rejected loopback Origin cleanly: {cors_loop}")
+                assert cors_loop is None, f"Frozen binary must reject loopback Origin, got {cors_loop}"
+
+        # 4. Verify IPC Token Guard & Auth Endpoint Functionality
+        print("[*] Testing X-Mash-Token IPC Guard & Auth API...")
         auth_url = f"http://127.0.0.1:{port}/api/auth/me"
-        with urllib.request.urlopen(auth_url, timeout=2.0) as resp:
+        try:
+            urllib.request.urlopen(auth_url, timeout=2.0)
+            raise AssertionError("Expected HTTP 403 when X-Mash-Token header is omitted")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403, f"Expected 403 without X-Mash-Token, got {err.code}"
+            print("[OK] Unauthorized local caller blocked with HTTP 403")
+
+        auth_req = urllib.request.Request(auth_url, headers={"X-Mash-Token": ipc_token})
+        with urllib.request.urlopen(auth_req, timeout=2.0) as resp:
             auth_data = resp.read().decode('utf-8')
-            print(f"[OK] Auth endpoint responded: {auth_data[:80]}...")
+            print(f"[OK] Auth endpoint responded with valid token: {auth_data[:80]}...")
             assert resp.status == 200, f"Expected 200 from auth/me, got {resp.status}"
 
     finally:
