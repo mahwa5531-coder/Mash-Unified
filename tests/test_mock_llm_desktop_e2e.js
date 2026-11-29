@@ -1,147 +1,171 @@
-// End-to-End Desktop Packaging & Mock LLM Execution Test
-// Tests the compiled Mash.exe with an OpenAI-compatible Mock LLM server:
-// 1. Streams initial thinking and planning response
-// 2. Invokes tool call: run_shell_command executing DuckDB in bundled Python sandbox
-// 3. Receives tool output and streams final statutory audit report
-// 4. Verifies UI elements, message cards, and captures screenshots
-// 5. Validates clean process tree termination (0 zombies)
+// End-to-End Desktop Packaging & Live Prompt Test
+// Exercises compiled/installed Mash.exe end-to-end under stock Windows PATH:
+// 1. Exchanges OAuth mcode via mash://auth/callback deep-link -> DPAPI vault in isolated MASH_HOME
+// 2. Submits a normal prompt in the Desktop Workbench UI
+// 3. Approves run_shell_command tool call -> executes DuckDB + Polars in bundled sandbox
+// 4. Asserts real tool execution output & streamed final answer in DOM
+// 5. Validates clean process tree termination (0 zombie connector.exe processes)
 
+const assert = require('assert');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { execSync } = require('child_process');
 const { _electron: electron } = require(path.resolve(__dirname, '../frontend/node_modules/@playwright/test'));
 
-const ARTIFACT_DIR = 'C:/Users/rama/.gemini/antigravity/brain/bc5df091-d65b-47b2-ba8f-69ac624e9af9';
-const MOCK_PORT = 8088;
+function resolveExePath() {
+  const argExe = process.argv.find((a) => a.startsWith('--exe='));
+  if (argExe) return path.resolve(argExe.slice('--exe='.length));
+  if (process.env.MASH_EXE_PATH) return path.resolve(process.env.MASH_EXE_PATH);
+  return path.resolve('dist/release/win-unpacked/Mash.exe');
+}
 
-let mockCallCount = 0;
-let toolCommandExecuted = '';
+function buildCleanProcessEnv(tmpMashHome, mockPort) {
+  const env = { ...process.env };
+  if (process.platform === 'win32' && process.env.MASH_STRICT_CLEAN_PATH !== '0') {
+    const winRoot = process.env.SystemRoot || 'C:\\Windows';
+    env.PATH = [
+      path.join(winRoot, 'System32'),
+      winRoot,
+      path.join(winRoot, 'System32', 'Wbem'),
+      path.join(winRoot, 'System32', 'WindowsPowerShell', 'v1.0'),
+    ].join(path.delimiter);
+    for (const k of ['PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'NODE_PATH']) {
+      delete env[k];
+    }
+  }
+  const baseUrl = `http://127.0.0.1:${mockPort}`;
+  Object.assign(env, {
+    MASH_HOME: tmpMashHome,
+    MASH_ALLOW_INSECURE_GATEWAY: '1',
+    CLOUD_GATEWAY_URL: baseUrl,
+    OPENAI_BASE_URL: `${baseUrl}/v1`,
+    LLM_BASE_URL: `${baseUrl}/v1`,
+    MASH_MODEL: 'mash/auto',
+    NODE_ENV: 'production',
+  });
+  return env;
+}
 
-// 1. Create Mock OpenAI-Compatible Streaming Server
-function createMockLLMServer() {
+function jsonResponse(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+function createMockCloudAndLLMServer() {
+  const state = {
+    exchangeCount: 0,
+    llmCallCount: 0,
+    toolOutput: '',
+  };
+
   const server = http.createServer((req, res) => {
-    console.log(`[MockLLM] Incoming ${req.method} ${req.url}`);
+    const reqPath = (req.url || '/').split('?')[0];
 
-    if (req.method === 'GET' && req.url.includes('/models')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ data: [{ id: 'mash/auto', object: 'model' }] }));
+    if (req.method === 'POST' && reqPath === '/v1/auth/desktop/exchange') {
+      state.exchangeCount++;
+      return jsonResponse(res, 200, {
+        access_token: 'mock_access_token_e2e',
+        refresh_token: 'mock_refresh_token_e2e',
+        expires_in: 3600,
+        user: { email: 'e2e@mash.local', display_name: 'E2E Auditor' },
+      });
     }
 
-    if (req.method === 'POST' && req.url.includes('/chat/completions')) {
+    if (req.method === 'POST' && reqPath === '/v1/auth/refresh') {
+      return jsonResponse(res, 200, {
+        access_token: 'mock_access_token_e2e_refreshed',
+        refresh_token: 'mock_refresh_token_e2e',
+        expires_in: 3600,
+      });
+    }
+
+    if (req.method === 'GET' && reqPath === '/v1/me') {
+      return jsonResponse(res, 200, {
+        user: { email: 'e2e@mash.local', display_name: 'E2E Auditor' },
+        plan: { code: 'pro' },
+        subscription_status: 'active',
+        models: [{ id: 'mash/auto', name: 'MASH Auto' }],
+        limits: {},
+        quota: { windows: [] },
+      });
+    }
+
+    if (req.method === 'GET' && reqPath === '/v1/usage') {
+      return jsonResponse(res, 200, { used_tokens: 0, limit_tokens: 1000000, percent: 0 });
+    }
+
+    if (req.method === 'GET' && reqPath === '/v1/config') {
+      return jsonResponse(res, 200, {});
+    }
+
+    if (req.method === 'GET' && reqPath.endsWith('/models')) {
+      return jsonResponse(res, 200, { data: [{ id: 'mash/auto', object: 'model' }] });
+    }
+
+    if (req.method === 'POST' && reqPath.endsWith('/chat/completions')) {
       let body = '';
-      req.on('data', chunk => { body += chunk; });
+      req.on('data', (chunk) => { body += chunk; });
       req.on('end', () => {
-        mockCallCount++;
+        state.llmCallCount++;
         let parsed = {};
         try { parsed = JSON.parse(body); } catch (_) {}
-
         const messages = parsed.messages || [];
         const lastMsg = messages[messages.length - 1] || {};
-        console.log(`[MockLLM] Call #${mockCallCount} received (last role: ${lastMsg.role})`);
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
           'Connection': 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
         });
 
+        const emit = (payload) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+
         if (lastMsg.role !== 'tool') {
-          // TURN 1: Assistant plans and invokes run_shell_command to execute DuckDB in the sandbox
-          console.log('[MockLLM] Yielding tool call for DuckDB statutory verification...');
           const toolArgs = JSON.stringify({
-            command: 'python -c "import duckdb, polars; con = duckdb.connect(); print(\'AUDIT_OK: 50,000 ledger entries verified with DuckDB. Zero discrepancy.\')"'
+            command: 'python -c "import duckdb, polars; con = duckdb.connect(); val = con.execute(\'SELECT 12500 + 43750\').fetchone()[0]; print(f\'AUDIT_OK:{val}:duckdb={duckdb.__version__}:polars={polars.__version__}\')"',
           });
-
-          const chunk1 = {
+          emit({
             id: 'mock-cmpl-turn1',
             object: 'chat.completion.chunk',
-            choices: [{
-              index: 0,
-              delta: {
-                role: 'assistant',
-                content: 'Initializing statutory forensic audit. Executing deterministic verification across ledger records using embedded DuckDB...',
-              },
-              finish_reason: null
-            }]
-          };
-
-          const chunk2 = {
-            id: 'mock-cmpl-turn1',
-            object: 'chat.completion.chunk',
-            choices: [{
-              index: 0,
-              delta: {
-                tool_calls: [{
-                  index: 0,
-                  id: 'call_duckdb_statutory_01',
-                  type: 'function',
-                  function: {
-                    name: 'run_shell_command',
-                    arguments: toolArgs
-                  }
-                }]
-              },
-              finish_reason: null
-            }]
-          };
-
-          const chunkDone = {
-            id: 'mock-cmpl-turn1',
-            object: 'chat.completion.chunk',
-            choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }]
-          };
-
-          res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'Running calculation in embedded DuckDB + Polars...' }, finish_reason: null }],
+          });
           setTimeout(() => {
-            res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
-            res.write(`data: ${JSON.stringify(chunkDone)}\n\n`);
+            emit({
+              id: 'mock-cmpl-turn1',
+              object: 'chat.completion.chunk',
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{ index: 0, id: 'call_duckdb_e2e_01', type: 'function', function: { name: 'run_shell_command', arguments: toolArgs } }],
+                },
+                finish_reason: null,
+              }],
+            });
+            emit({ id: 'mock-cmpl-turn1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
             res.write('data: [DONE]\n\n');
             res.end();
-          }, 300);
+          }, 150);
         } else {
-          // TURN 2: Tool result received from sandbox, assistant returns final audit report
-          console.log(`[MockLLM] Received tool output: "${(lastMsg.content || '').substring(0, 80)}..."`);
-          toolCommandExecuted = lastMsg.content || '';
-
-          const report = [
-            '### Statutory Audit Verification Completed',
+          state.toolOutput = String(lastMsg.content || '');
+          const answer = [
+            '### Calculation & Runtime Verification Completed',
             '',
-            '- **Verification Engine:** Embedded DuckDB 1.5.4 in LocalSandbox',
-            '- **Dataset Size:** 50,000 general ledger entries',
-            '- **Audit Procedure:** Substantive cut-off testing & debit/credit parity check',
-            '- **Outcome:** **PASSED** (Variance: $0.00)',
-            '',
-            '> [!NOTE]',
-            '> Deterministic execution completed via bundled native Python runtime.',
+            '- **Result:** `56250`',
+            `- **Sandbox Output:** \`${state.toolOutput.trim()}\``,
+            '- **Status:** **PASSED**',
           ].join('\n');
-
-          const chunkReport = {
+          emit({
             id: 'mock-cmpl-turn2',
             object: 'chat.completion.chunk',
-            choices: [{
-              index: 0,
-              delta: {
-                role: 'assistant',
-                content: report
-              },
-              finish_reason: null
-            }]
-          };
-
-          const chunkStop = {
-            id: 'mock-cmpl-turn2',
-            object: 'chat.completion.chunk',
-            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }]
-          };
-
-          res.write(`data: ${JSON.stringify(chunkReport)}\n\n`);
+            choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: null }],
+          });
           setTimeout(() => {
-            res.write(`data: ${JSON.stringify(chunkStop)}\n\n`);
+            emit({ id: 'mock-cmpl-turn2', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
             res.write('data: [DONE]\n\n');
             res.end();
-          }, 300);
+          }, 150);
         }
       });
       return;
@@ -152,125 +176,115 @@ function createMockLLMServer() {
   });
 
   return new Promise((resolve) => {
-    server.listen(MOCK_PORT, '127.0.0.1', () => {
-      console.log(`[MockLLM] Mock OpenAI server listening at http://127.0.0.1:${MOCK_PORT}`);
-      resolve(server);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      console.log(`[MockCloud] Listening on http://127.0.0.1:${port}`);
+      resolve({ server, port, state });
     });
   });
 }
 
-async function runMockLLMDesktopE2E() {
-  const mockServer = await createMockLLMServer();
-  const appPath = path.resolve('dist/release/win-unpacked/Mash.exe');
-
-  if (!fs.existsSync(appPath)) {
-    throw new Error(`Executable not found at ${appPath}`);
+async function waitUntil(predicate, timeoutMs, intervalMs = 250) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((r) => setTimeout(r, intervalMs));
   }
+  return false;
+}
 
-  console.log(`[*] Launching compiled desktop executable: ${appPath}`);
+async function maybeSaveScreenshot(window, name) {
+  const dir = process.env.MASH_E2E_ARTIFACT_DIR;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  const target = path.join(dir, name);
+  await window.screenshot({ path: target });
+  console.log(`[OK] Screenshot saved: ${target}`);
+}
+
+async function runMockLLMDesktopE2E() {
+  const appPath = resolveExePath();
+  assert(fs.existsSync(appPath), `Executable not found at ${appPath}`);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mash-e2e-'));
+  const tmpMashHome = path.join(tmpRoot, 'mash_home');
+  const tmpUserData = path.join(tmpRoot, 'user_data');
+  fs.mkdirSync(tmpMashHome, { recursive: true });
+  fs.mkdirSync(tmpUserData, { recursive: true });
+
+  const { server: mockServer, port: mockPort, state } = await createMockCloudAndLLMServer();
+  const launchEnv = buildCleanProcessEnv(tmpMashHome, mockPort);
+  console.log(`[*] Launching frozen executable: ${appPath}`);
+  console.log(`[*] Stock PATH enforced: ${launchEnv.PATH}`);
+
   const app = await electron.launch({
     executablePath: appPath,
-    env: {
-      ...process.env,
-      MASH_BYPASS_AUTH: '1',
-      OPENAI_BASE_URL: `http://127.0.0.1:${MOCK_PORT}/v1`,
-      LLM_BASE_URL: `http://127.0.0.1:${MOCK_PORT}/v1`,
-      LLM_API_KEY: 'mock-audit-key-test',
-      MASH_MODEL: 'mash/auto',
-      NODE_ENV: 'production',
-    },
-    timeout: 35000,
+    args: [`--user-data-dir=${tmpUserData}`, 'mash://auth/callback?code=mcode_e2e_test'],
+    env: launchEnv,
+    timeout: 45000,
   });
 
   try {
     const window = await app.firstWindow();
-    console.log('[OK] Electron window initialized.');
-
     await window.waitForLoadState('domcontentloaded');
-    await window.waitForTimeout(4000); // Allow frontend hydration and backend handshake
 
-    const title = await window.title();
-    console.log(`[OK] Window Title: "${title}"`);
+    const exchanged = await waitUntil(() => state.exchangeCount >= 1, 35000);
+    assert(exchanged, 'Deep-link OAuth exchange (/v1/auth/desktop/exchange) did not run within 35s');
+    console.log('[OK] OAuth desktop exchange + DPAPI vault initialized in isolated MASH_HOME.');
 
-    // Capture initial ready view
-    const shot1 = path.join(ARTIFACT_DIR, 'mock_e2e_launch_ready.png');
-    await window.screenshot({ path: shot1 });
-    console.log(`[OK] Saved initial screenshot: ${shot1}`);
-
-    // Locate Chat Composer Textarea
-    const textarea = await window.waitForSelector('textarea', { timeout: 15000 });
-    console.log('[OK] Found Chat Composer textarea.');
-
-    // Submit user prompt
-    const userPrompt = 'Perform statutory verification of the general ledger.';
-    await textarea.fill(userPrompt);
-    await window.waitForTimeout(500);
-
-    const shotPrompt = path.join(ARTIFACT_DIR, 'mock_e2e_prompt_entered.png');
-    await window.screenshot({ path: shotPrompt });
-    console.log(`[OK] Saved prompt screenshot: ${shotPrompt}`);
-
-    // Press Enter to submit
-    console.log('[*] Submitting prompt via Enter key...');
-    await textarea.press('Enter');
-
-    // Wait for the tool permission card to appear and approve it
-    console.log('[*] Waiting for tool permission card...');
+    // Reload once if the Sign-In view finished mounting before mcode exchange completed.
+    const textarea = window.locator('textarea').first();
     try {
-      const allowBtn = window.locator('button:has-text("Allow once")').first();
-      await allowBtn.waitFor({ state: 'visible', timeout: 15000 });
-      await window.waitForTimeout(500); // Allow React reconciliation to settle
-      console.log('[*] Clicking "Allow once" button on the terminal permission card...');
-      await allowBtn.click();
-      console.log('[OK] Clicked "Allow once" successfully.');
-    } catch (e) {
-      console.log('[!] Permission button click error:', e.message);
+      await textarea.waitFor({ state: 'visible', timeout: 5000 });
+    } catch (_) {
+      await window.reload({ waitUntil: 'domcontentloaded' });
+      await textarea.waitFor({ state: 'visible', timeout: 25000 });
     }
+    console.log('[OK] Authenticated Workbench ready.');
 
-    // Wait for mock LLM interactions to trigger and finish
-    console.log('[*] Waiting for Mock LLM and Agent execution loop...');
-    const maxWaitTime = 25000;
-    const startTime = Date.now();
-    while (Date.now() - startTime < maxWaitTime) {
-      if (mockCallCount >= 2) {
-        console.log(`[OK] Agent successfully completed tool calling loop (Mock LLM calls: ${mockCallCount}).`);
-        break;
-      }
-      await window.waitForTimeout(1000);
-    }
+    const prompt = 'Calculate 12500 + 43750 using DuckDB and verify Polars.';
+    await textarea.fill(prompt);
+    await textarea.press('Enter');
+    console.log('[*] Prompt submitted; waiting for tool approval card...');
 
-    // Give UI a moment to finish rendering the completed markdown
-    await window.waitForTimeout(3000);
+    const allowBtn = window.locator('button:has-text("Allow once")').first();
+    await allowBtn.waitFor({ state: 'visible', timeout: 20000 });
+    await allowBtn.click();
+    console.log('[OK] Approved tool execution ("Allow once").');
 
-    const shotFinal = path.join(ARTIFACT_DIR, 'mock_e2e_completed_audit.png');
-    await window.screenshot({ path: shotFinal });
-    console.log(`[OK] Saved final audit execution screenshot: ${shotFinal}`);
+    const llmDone = await waitUntil(() => state.llmCallCount >= 2 && state.toolOutput.includes('AUDIT_OK:56250'), 30000);
+    assert(llmDone, `Expected 2+ LLM calls and AUDIT_OK:56250 in toolOutput, got calls=${state.llmCallCount}, toolOutput=${state.toolOutput}`);
 
-    // Verify chat messages rendered in DOM
-    const bodyText = await window.evaluate(() => document.body.innerText);
-    const hasAuditVerification = bodyText.includes('Statutory Audit Verification') || bodyText.includes('DuckDB');
-    console.log(`[OK] Chat canvas contains verification report text: ${hasAuditVerification}`);
+    await window.waitForFunction(
+      () => document.body.innerText.includes('56250') && document.body.innerText.includes('Calculation & Runtime Verification Completed'),
+      null,
+      { timeout: 15000 }
+    );
+    await maybeSaveScreenshot(window, 'desktop_clean_path_live_e2e.png');
 
-    console.log('\n' + '='.repeat(60));
-    console.log('>>> MOCK LLM DESKTOP E2E TEST COMPLETED WITH 100% SUCCESS <<<');
-    console.log(`- Mock LLM Invocations: ${mockCallCount}`);
-    console.log(`- Tool Executed Output: ${toolCommandExecuted.trim()}`);
-    console.log('='.repeat(60) + '\n');
+    console.log(`[OK] Verified tool output: ${state.toolOutput.trim()}`);
+    console.log('>>> FROZEN DESKTOP CLEAN-PATH LIVE PROMPT E2E PASSED <<<');
   } finally {
-    console.log('[*] Closing Electron desktop application...');
-    await app.close();
-    console.log('[OK] Desktop application closed.');
-
+    await app.close().catch(() => {});
     mockServer.close();
-    console.log('[OK] Mock LLM server stopped.');
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
 
-    // Verify 0 zombies
     if (process.platform === 'win32') {
-      try {
-        const out = execSync('tasklist /fi "imagename eq connector.exe" /fo csv', { encoding: 'utf-8' });
-        const hasOrphan = out.includes('connector.exe');
-        console.log(`[OK] Post-test Task Manager scan: ${hasOrphan ? 'ORPHAN FOUND' : '0 ZOMBIES (Clean)'}`);
-      } catch (_) {}
+      const deadline = Date.now() + 5000;
+      let hasOrphan = false;
+      while (Date.now() < deadline) {
+        try {
+          const out = execSync('tasklist /fi "imagename eq connector.exe" /fo csv /nh', { encoding: 'utf-8' });
+          hasOrphan = out.includes('connector.exe');
+          if (!hasOrphan) break;
+        } catch (_) {
+          hasOrphan = false;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      assert(!hasOrphan, 'Orphan connector.exe process remained after app.close()');
+      console.log('[OK] Post-test Task Manager scan: 0 zombie connector.exe processes.');
     }
   }
 }

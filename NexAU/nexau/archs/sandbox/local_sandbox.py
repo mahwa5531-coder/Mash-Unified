@@ -199,25 +199,34 @@ class LocalSandbox(BaseSandbox):
         base.setdefault("PYTHONIOENCODING", "utf-8")
         base.setdefault("PYTHONUTF8", "1")
 
-        # Strip toxic/privileged parent variables (cross-version PYTHONHOME and desktop IPC token)
+        # Strip toxic/privileged parent variables and canonicalize Windows 'Path' casing
         for blocked_env in ("PYTHONHOME", "MASH_IPC_TOKEN", "MASH_WATCH_PARENT_STDIN"):
             base.pop(blocked_env, None)
+        win_path_key = next((k for k in list(base) if k.lower() == "path" and k != "PATH"), None)
+        curr_path = base.pop("PATH", "")
+        if win_path_key:
+            alt_path = base.pop(win_path_key, "")
+            curr_path = f"{alt_path}{os.pathsep}{curr_path}" if (alt_path and curr_path) else (alt_path or curr_path)
 
-        # Append bundled tools directory (rg, uv, pip shim) and bundled python to PATH without shadowing host tools
-        curr_path = base.get("PATH", "")
+        # Prepend bundled python + tools before host/WindowsApps stubs so clean Windows PCs resolve bundled python.exe
         extra_dirs: list[Path] = []
         if getattr(sys, "frozen", False):
-            bundled_bin = Path(sys.executable).parent / "_internal" / "nexau" / "bin"
             bundled_root = Path(sys.executable).parent
-            extra_dirs.extend([bundled_bin, bundled_root])
+            bundled_bin = bundled_root / "_internal" / "nexau" / "bin"
+            extra_dirs.extend([bundled_root, bundled_bin])
         else:
             dev_bin = Path(__file__).resolve().parents[3] / "bin"
             extra_dirs.append(dev_bin)
 
+        existing_entries = [p for p in curr_path.split(os.pathsep) if p]
+        seen = {os.path.normcase(os.path.normpath(p)) for p in existing_entries}
+        prepend: list[str] = []
         for d in extra_dirs:
-            if d.is_dir() and str(d).lower() not in curr_path.lower():
-                curr_path = f"{curr_path}{os.pathsep}{d}" if curr_path else str(d)
-        base["PATH"] = curr_path
+            norm_d = os.path.normcase(os.path.normpath(str(d)))
+            if d.is_dir() and norm_d not in seen:
+                prepend.append(str(d))
+                seen.add(norm_d)
+        base["PATH"] = os.pathsep.join([*prepend, *existing_entries]) if (prepend or existing_entries) else ""
 
         return base
 

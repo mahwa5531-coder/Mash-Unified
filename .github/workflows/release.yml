@@ -75,6 +75,26 @@ jobs:
         run: |
           npx electron-builder --win nsis
 
+      - name: Clean Install, Live Prompt & Uninstall Smoke Test
+        shell: powershell
+        run: |
+          $setupExe = (Get-ChildItem "dist/release/Mash-Setup-*.exe" | Select-Object -First 1).FullName
+          if (-not $setupExe) { throw "Mash-Setup installer not found in dist/release/" }
+          $installProc = Start-Process -FilePath $setupExe -ArgumentList "/S" -Wait -PassThru
+          if ($installProc.ExitCode -ne 0) { throw "NSIS installer failed with exit code $($installProc.ExitCode)" }
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs\mash"
+          $installedExe = Join-Path $installDir "Mash.exe"
+          if (-not (Test-Path $installedExe)) { throw "Installed executable missing at $installedExe" }
+          node tests/test_mock_llm_desktop_e2e.js "--exe=$installedExe"
+          if ($LASTEXITCODE -ne 0) { throw "Clean-PATH desktop live prompt E2E failed ($LASTEXITCODE)" }
+          $uninstaller = Join-Path $installDir "Uninstall Mash.exe"
+          if (-not (Test-Path $uninstaller)) { throw "Uninstaller missing at $uninstaller" }
+          Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
+          $deadline = (Get-Date).AddSeconds(15)
+          while ((Test-Path $installedExe) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $installedExe) { throw "Uninstaller left installed binary behind at $installedExe" }
+          Write-Host "Clean install, live clean-PATH prompt verification, and silent uninstall passed!"
+
       - name: Generate Cryptographic SHA256 Checksums
         shell: powershell
         run: |
