@@ -13,6 +13,7 @@ import contextlib
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -342,7 +343,7 @@ async def stream_chat_query(
         from nexau.archs.platform.crypto_vault import _IN_MEMORY_AUTH_META
         from app.routers.auth import ensure_valid_token
         live_token = await ensure_valid_token()
-        if not live_token and os.getenv("MOCK_LLM", "").lower() in ("true", "1", "yes"):
+        if not live_token and not getattr(sys, "frozen", False) and os.getenv("MOCK_LLM", "").lower() in ("true", "1", "yes"):
             live_token = "mock-test-token"
         if not live_token or live_token == "bearer-pending-auth":
             if _IN_MEMORY_AUTH_META.get("offline"):

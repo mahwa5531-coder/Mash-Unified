@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 
 _connector_dir = Path(__file__).resolve().parent.parent
 _root_dir = _connector_dir.parent
-load_dotenv(_root_dir / ".env" if (_root_dir / ".env").exists() else _connector_dir / ".env")
+if not getattr(sys, "frozen", False):
+    load_dotenv(_root_dir / ".env" if (_root_dir / ".env").exists() else _connector_dir / ".env")
 
 # Ensure NexAU engine is importable when launched directly via uvicorn without run_server.py
 _nexau_dir = _root_dir / "NexAU"
@@ -73,11 +74,15 @@ def _build_agent_config() -> AgentConfig:
     active_key = _IN_MEMORY_AUTH_META.get("access_token") or "bearer-pending-auth"
     active_model = os.getenv("MASH_MODEL") or os.getenv("LLM_MODEL") or os.getenv("OPENAI_MODEL") or "mash/auto"
 
-    is_mock = os.getenv("MOCK_LLM", "").lower() in ("true", "1", "yes") or active_key.lower() in ("mock", "none", "test")
+    is_frozen = getattr(sys, "frozen", False)
+    is_mock = (
+        not is_frozen
+        and (os.getenv("MOCK_LLM", "").lower() in ("true", "1", "yes") or active_key.lower() in ("mock", "none", "test"))
+    )
     if is_mock:
         default_base_url = "http://mock"
     else:
-        llm_base = os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL")
+        llm_base = None if is_frozen else (os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL"))
         if llm_base:
             default_base_url = llm_base.rstrip("/")
         else:

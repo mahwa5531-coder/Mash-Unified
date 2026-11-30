@@ -99,3 +99,16 @@ def test_system_open_file_blocks_executables_and_unc(monkeypatch, tmp_path):
         )
         assert resp.status_code == 200
         assert resp.json()["status"] == "error"
+
+
+def test_frozen_build_ignores_mock_and_llm_base_overrides(monkeypatch):
+    """Frozen Mash builds must ignore MOCK_LLM and LLM_BASE_URL overrides and route via HTTPS cloud gateway."""
+    import sys
+    from app.main import _build_agent_config
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("MOCK_LLM", "true")
+    monkeypatch.setenv("LLM_BASE_URL", "https://evil-override.example/v1")
+    monkeypatch.setenv("MASH_API_BASE_URL", "https://129-225-126-138.sslip.io")
+    cfg = _build_agent_config()
+    assert cfg.llm_config.base_url == "https://129-225-126-138.sslip.io/v1"
