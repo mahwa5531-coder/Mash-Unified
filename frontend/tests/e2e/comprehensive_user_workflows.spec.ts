@@ -152,13 +152,11 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await expect(page.getByRole('button', { name: 'Maximize' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
 
-    // Verify Welcome to MASH headline is displayed
-    const welcomeHeadline = page.getByRole('heading', { name: /welcome to mash/i });
-    await expect(welcomeHeadline).toBeVisible({ timeout: 10000 });
+    // Verify Sign in to Mash headline and Google sign-in button are displayed
+    const signInHeadline = page.getByRole('heading', { name: /sign in to mash/i });
+    await expect(signInHeadline).toBeVisible({ timeout: 10000 });
 
-    // Verify Google sign-in and Business account buttons exist
     await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /use business account/i })).toBeVisible();
   });
 
   test('Workflow 2: Authenticated Desktop 3-Column Layout & Window Controls', async ({ page }) => {
