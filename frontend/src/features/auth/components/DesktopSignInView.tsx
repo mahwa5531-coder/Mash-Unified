@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Loader2, CheckCircle2 } from 'lucide-react';
+import { Copy, Check } from 'lucide-react';
 import { fetchAuthMe, AuthUser } from '@/services/auth';
 import { BASE_URL, safeFetch } from '@/services/client';
+import { MashBrandIcon } from '@/primitives/MashBrandIcon';
 import { cn } from '@/lib/utils';
 
 export interface DesktopSignInViewProps {
@@ -11,17 +12,19 @@ export interface DesktopSignInViewProps {
   className?: string;
 }
 
-type SignInMode = 'idle' | 'business' | 'authenticated';
-
 export default function DesktopSignInView({ onAuthSuccess, className }: DesktopSignInViewProps) {
-  const [mode, setMode] = useState<SignInMode>('idle');
   const [isAuthorizing, setIsAuthorizing] = useState(false);
-  const [businessEmail, setBusinessEmail] = useState('');
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const transitionTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const copyTimerRef = useRef<NodeJS.Timeout | null>(null);
   const didNotifySuccessRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const notifyAuthSuccessOnce = useCallback((user: AuthUser) => {
     if (didNotifySuccessRef.current) return;
@@ -29,16 +32,6 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     onAuthSuccess(user);
   }, [onAuthSuccess]);
 
-  useEffect(() => {
-    return () => {
-      if (transitionTimerRef.current) {
-        clearTimeout(transitionTimerRef.current);
-        transitionTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  // Stop polling helper
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
@@ -47,20 +40,13 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     setIsAuthorizing(false);
   }, []);
 
-  // Check auth status with backend
   const checkAuthStatus = useCallback(async () => {
     try {
       const user = await fetchAuthMe();
       if (user && user.authenticated) {
         stopPolling();
-        setAuthUser(user);
-        setMode('authenticated');
         setAuthError(null);
-        // Automatically transition into the workspace without forcing manual Next click
-        if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
-        transitionTimerRef.current = setTimeout(() => {
-          notifyAuthSuccessOnce(user);
-        }, 400);
+        notifyAuthSuccessOnce(user);
         return true;
       }
     } catch {
@@ -69,24 +55,23 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     return false;
   }, [stopPolling, notifyAuthSuccessOnce]);
 
-  // Window focus listener: auto-check auth immediately when returning from browser login
+  // Auto-check auth immediately when returning from browser login
   useEffect(() => {
-    if (!isAuthorizing || mode === 'authenticated') return;
+    if (!isAuthorizing) return;
     const handleWindowFocus = () => {
       void checkAuthStatus();
     };
     window.addEventListener('focus', handleWindowFocus);
     return () => window.removeEventListener('focus', handleWindowFocus);
-  }, [isAuthorizing, mode, checkAuthStatus]);
+  }, [isAuthorizing, checkAuthStatus]);
 
-  // Background polling while authorizing in browser
+  // Background polling while waiting for browser sign-in
   useEffect(() => {
     if (!isAuthorizing) return;
 
     const startTime = Date.now();
     pollTimerRef.current = setInterval(async () => {
-      // Auto-timeout after 3 minutes
-      if (Date.now() - startTime > 180000) {
+      if (Date.now() - startTime > 600000) {
         stopPolling();
         setAuthError("Sign-in timed out or was not completed in the browser. Please try again.");
         return;
@@ -106,15 +91,13 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     };
   }, [isAuthorizing, checkAuthStatus, stopPolling]);
 
-  // Launch Google OAuth in browser via Cloud Gateway
-  const handleLaunchGoogleAuth = async (hintEmail?: string) => {
-    setAuthError(null);
+  const resolveGoogleOAuthUrl = useCallback(async (): Promise<string | null> => {
     let cloudGatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL;
     if (!cloudGatewayUrl) {
       const res = await safeFetch(`${BASE_URL}/api/auth/config`);
       if (res.status === 503) {
         setAuthError("Unable to reach local MASH connector. Ensure backend is running.");
-        return;
+        return null;
       }
       if (res.ok) {
         try {
@@ -124,11 +107,26 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
       }
     }
 
-    cloudGatewayUrl = (cloudGatewayUrl || "https://api.mash.ai").replace(/\/+$/, "");
-    const emailParam = hintEmail ? `?login_hint=${encodeURIComponent(hintEmail)}` : '';
+    cloudGatewayUrl = (cloudGatewayUrl || "https://129-225-126-138.sslip.io").replace(/\/+$/, "");
+    let loopbackParam = "";
+    try {
+      const port = new URL(BASE_URL).port || "8000";
+      const portNum = Number(port);
+      if (Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535) {
+        loopbackParam = `?loopback_port=${portNum}`;
+      }
+    } catch {}
+    return `${cloudGatewayUrl}/v1/auth/oauth/google${loopbackParam}`;
+  }, []);
+
+  const handleLaunchGoogleAuth = async () => {
+    setAuthError(null);
+    setCopiedLink(false);
+    const oauthUrl = await resolveGoogleOAuthUrl();
+    if (!oauthUrl) return;
 
     try {
-      window.open(`${cloudGatewayUrl}/v1/auth/oauth/google${emailParam}`, '_blank');
+      window.open(oauthUrl, '_blank');
     } catch (err) {
       console.warn("Failed to open browser:", err);
     }
@@ -136,233 +134,119 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     setIsAuthorizing(true);
   };
 
-  // Previous button handler: resets state back to fresh default signin
-  const handlePrevious = () => {
-    stopPolling();
-    setMode('idle');
-    setBusinessEmail('');
+  const handleCopySignInLink = async () => {
     setAuthError(null);
-  };
+    const oauthUrl = await resolveGoogleOAuthUrl();
+    if (!oauthUrl) return;
 
-  // Next button handler: enters the workspace when authenticated
-  const handleNext = () => {
-    if (authUser && authUser.authenticated) {
-      notifyAuthSuccessOnce(authUser);
+    try {
+      await navigator.clipboard.writeText(oauthUrl);
+      setCopiedLink(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedLink(false), 3000);
+    } catch {
+      setAuthError("Could not copy sign-in link to clipboard.");
     }
   };
 
-  // Keyboard shortcut: Enter key triggers Next if authenticated
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && mode === 'authenticated' && authUser) {
-        notifyAuthSuccessOnce(authUser);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mode, authUser, notifyAuthSuccessOnce]);
+  const handleCancelSignIn = () => {
+    stopPolling();
+    setCopiedLink(false);
+    setAuthError(null);
+  };
 
   return (
-    <div className={cn("flex flex-col min-h-screen w-full items-center justify-between bg-[#0e0e11] text-white p-6 sm:p-10 font-sans select-none", className)}>
-      
-      {/* Spacer to balance vertical centering */}
-      <div className="h-6 w-full shrink-0" />
-
-      {/* Main Centered Content */}
-      <div className="flex flex-col items-center justify-center w-full max-w-[360px] my-auto space-y-6">
-        
-        {/* Welcome Heading (Pure typography, zero logo) */}
-        <h1 className="text-[23px] sm:text-[25px] font-semibold text-white tracking-tight text-center">
-          Welcome to MASH
-        </h1>
-
-        {/* Centered Modal Card */}
-        <div className="w-full rounded-2xl bg-[#17171a] border border-zinc-800/80 p-5 sm:p-6 shadow-2xl flex flex-col gap-3.5 transition-all">
-          
-          {/* STATE 1: AUTHENTICATED SUCCESS */}
-          {mode === 'authenticated' && authUser ? (
-            <div className="py-2 flex flex-col items-center text-center space-y-3">
-              <div className="w-10 h-10 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
-                <CheckCircle2 size={22} />
-              </div>
-              <div className="space-y-1">
-                <div className="text-sm font-semibold text-white">Signed in successfully</div>
-                <div className="text-xs text-zinc-400 font-mono truncate max-w-[260px]">
-                  {authUser.email || authUser.name}
-                </div>
-              </div>
-              <p className="text-[11px] text-zinc-500">
-                Unlocking your workspace...
-              </p>
-            </div>
-          ) : mode === 'business' ? (
-            /* STATE 2: BUSINESS ACCOUNT DOMAIN */
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (businessEmail.trim()) handleLaunchGoogleAuth(businessEmail.trim());
-              }}
-              className="space-y-3"
-            >
-              <div className="text-xs font-medium text-zinc-400 text-center mb-0.5">
-                Business SSO
-              </div>
-              <input
-                type="email"
-                autoFocus
-                required
-                placeholder="auditor@firm.com"
-                value={businessEmail}
-                onChange={(e) => setBusinessEmail(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-[#202024] border border-zinc-800 text-white placeholder:text-zinc-500 text-xs sm:text-[13px] focus:outline-none focus:border-blue-500 transition-colors"
-              />
-              <button
-                type="submit"
-                disabled={isAuthorizing}
-                className="w-full h-10 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs sm:text-[13px] font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-70"
-              >
-                {isAuthorizing ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    <span>Waiting for SSO in browser...</span>
-                  </>
-                ) : (
-                  <span>Continue with SSO</span>
-                )}
-              </button>
-            </form>
-          ) : (
-            /* STATE 3: DEFAULT SIGN IN (Always stays visible even after clicking Google!) */
-            <>
-              <div className="text-xs font-medium text-zinc-400 text-center mb-0.5">
-                Sign in
-              </div>
-
-              {/* Primary Blue: Continue with Google */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (isAuthorizing) {
-                    handlePrevious();
-                  } else {
-                    handleLaunchGoogleAuth();
-                  }
-                }}
-                className={cn(
-                  "w-full h-10 rounded-xl text-white text-xs sm:text-[13px] font-medium transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-sm active:scale-[0.99]",
-                  isAuthorizing ? "bg-[#1d4ed8]" : "bg-[#2563eb] hover:bg-[#1d4ed8]"
-                )}
-                title={isAuthorizing ? "Click to cancel browser authorization" : "Continue with Google"}
-              >
-                {isAuthorizing ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin text-white shrink-0" />
-                    <span>Authorizing in browser...</span>
-                  </>
-                ) : (
-                  <>
-                    {/* Official Google 4-Color G icon on white badge */}
-                    <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0 shadow-xs">
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
-                        <path
-                          fill="#4285F4"
-                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                        />
-                      </svg>
-                    </div>
-                    <span>Continue with Google</span>
-                  </>
-                )}
-              </button>
-
-              {/* Secondary Dark: Use business account */}
-              <button
-                type="button"
-                disabled={isAuthorizing}
-                onClick={() => {
-                  stopPolling();
-                  setMode('business');
-                }}
-                className={cn(
-                  "w-full h-10 rounded-xl bg-[#262629] text-zinc-200 text-xs sm:text-[13px] font-medium transition-colors flex items-center justify-center select-none",
-                  isAuthorizing ? "opacity-50 cursor-not-allowed" : "hover:bg-[#303035] cursor-pointer active:scale-[0.99]"
-                )}
-              >
-                Use business account
-              </button>
-
-              {/* Subtle status notice while waiting for browser */}
-              {isAuthorizing && (
-                <div className="pt-1 text-center animate-in fade-in duration-150">
-                  <div className="text-[11px] text-zinc-400">
-                    Browser window opened. Sign in there, or{' '}
-                    <button
-                      type="button"
-                      onClick={handlePrevious}
-                      className="text-blue-400 hover:underline cursor-pointer font-medium"
-                    >
-                      cancel
-                    </button>
-                    .
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Connection Error Message if backend unreachable */}
-          {authError && (
-            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-[11px] leading-tight text-center">
-              {authError}
-            </div>
-          )}
-
+    <div
+      className={cn(
+        "relative flex flex-col min-h-screen w-full items-center justify-center bg-[#0e0e11] text-white p-6 font-sans select-none",
+        className
+      )}
+    >
+      {/* Top 3-second toast notification on Copy */}
+      {copiedLink && (
+        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-zinc-900 border border-zinc-700/80 text-zinc-200 text-xs font-medium shadow-lg flex items-center gap-1.5 animate-in fade-in slide-in-from-top-2 duration-150">
+          <Check size={13} className="text-zinc-300 shrink-0" />
+          <span>Copied sign-in link</span>
         </div>
+      )}
+
+      <div className="flex flex-col items-center w-full max-w-[340px] text-center">
+        {/* Mash Brand Logo */}
+        <div className="mb-4">
+          <MashBrandIcon size={36} />
+        </div>
+
+        {!isAuthorizing ? (
+          /* STATE 1: INITIAL SIGN-IN */
+          <>
+            <h1 className="text-[22px] sm:text-[24px] font-medium text-white tracking-tight mb-6">
+              Sign in to Mash
+            </h1>
+
+            <button
+              key="google-signin-btn"
+              type="button"
+              onClick={handleLaunchGoogleAuth}
+              className="w-full h-11 rounded-full bg-zinc-100 hover:bg-white text-zinc-950 text-[13px] font-medium transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-sm active:scale-[0.99]"
+            >
+              {/* Google 4-Color G icon */}
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+          </>
+        ) : (
+          /* STATE 2: WAITING FOR BROWSER SIGN-IN */
+          <>
+            <p className="text-[13px] text-zinc-400 mb-5">
+              Continue signing in with your browser
+            </p>
+
+            <button
+              key="cancel-signin-btn"
+              type="button"
+              onClick={handleCancelSignIn}
+              className="w-full h-11 rounded-full bg-transparent hover:bg-zinc-900 border border-zinc-800 text-zinc-200 text-[13px] font-medium transition-colors flex items-center justify-center cursor-pointer active:scale-[0.99]"
+            >
+              Cancel sign-in
+            </button>
+
+            <div className="mt-5 flex items-center justify-center gap-2 text-[12px] text-zinc-500">
+              <span>Browser didn&apos;t open?</span>
+              <button
+                type="button"
+                onClick={handleCopySignInLink}
+                className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white font-medium transition-colors cursor-pointer"
+              >
+                <Copy size={13} className="shrink-0" />
+                <span>Copy sign-in link</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {authError && (
+          <div className="mt-4 w-full p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-[11px] leading-tight text-center">
+            {authError}
+          </div>
+        )}
       </div>
-
-      {/* Bottom Footer Controls: Previous & Next */}
-      <div className="flex flex-col items-center gap-2.5 pb-2 shrink-0">
-        <button
-          type="button"
-          onClick={handlePrevious}
-          disabled={mode === 'idle' && !isAuthorizing}
-          className={cn(
-            "text-xs transition-colors select-none",
-            (mode !== 'idle' || isAuthorizing)
-              ? "text-zinc-400 hover:text-white cursor-pointer"
-              : "text-zinc-600 cursor-default opacity-50"
-          )}
-        >
-          Previous
-        </button>
-
-        <button
-          type="button"
-          disabled={mode !== 'authenticated'}
-          onClick={handleNext}
-          className={cn(
-            "w-44 h-8 rounded-lg text-xs font-medium transition-all flex items-center justify-center select-none",
-            mode === 'authenticated'
-              ? "bg-white text-zinc-900 hover:bg-zinc-100 cursor-pointer shadow-md"
-              : "bg-zinc-800/60 text-zinc-500 cursor-not-allowed border border-zinc-800/40"
-          )}
-        >
-          Next
-        </button>
-      </div>
-
     </div>
   );
 }
