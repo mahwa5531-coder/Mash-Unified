@@ -16,8 +16,12 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import os
+import secrets
+import threading
 from typing import Any
 
 import httpx
@@ -35,6 +39,37 @@ from app.services.auth_tokens import ensure_valid_token, is_bypass_enabled
 logger = logging.getLogger(__name__)
 
 DEFAULT_WEBSITE_URL = "https://mahwa5531-coder.github.io/mash-website"
+
+_PKCE_LOCK = threading.Lock()
+_ACTIVE_PKCE_VERIFIER: str | None = None
+
+
+def issue_desktop_oauth_url(loopback_port: int | None = None, reuse: bool = False) -> str:
+    """Return cloud Google OAuth URL with RFC 7636 S256 PKCE challenge and loopback_port."""
+    global _ACTIVE_PKCE_VERIFIER
+    with _PKCE_LOCK:
+        if not reuse or not _ACTIVE_PKCE_VERIFIER:
+            _ACTIVE_PKCE_VERIFIER = secrets.token_urlsafe(48)
+        verifier = _ACTIVE_PKCE_VERIFIER
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    gateway_url = resolve_cloud_gateway_url().rstrip("/")
+    url = f"{gateway_url}/v1/auth/oauth/google?code_challenge={challenge}&code_challenge_method=S256"
+    if loopback_port and 1024 <= loopback_port <= 65535:
+        url += f"&loopback_port={loopback_port}"
+    return url
+
+
+def get_pkce_verifier() -> str | None:
+    """Return the active in-memory PKCE code_verifier for /v1/auth/desktop/exchange."""
+    with _PKCE_LOCK:
+        return _ACTIVE_PKCE_VERIFIER
+
+
+def clear_pkce_verifier() -> None:
+    """Clear the in-memory PKCE code_verifier after a successful exchange."""
+    global _ACTIVE_PKCE_VERIFIER
+    with _PKCE_LOCK:
+        _ACTIVE_PKCE_VERIFIER = None
 
 
 def get_auth_config_data() -> dict[str, Any]:

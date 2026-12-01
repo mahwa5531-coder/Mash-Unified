@@ -23,7 +23,7 @@ Thin HTTP adapter delegating to focused feature units:
 import logging
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from app.services.auth_accounts import (
@@ -37,6 +37,7 @@ from app.services.auth_accounts import (
 from app.services.auth_cloud_sync import (
     get_auth_config_data,
     get_current_user_state,
+    issue_desktop_oauth_url,
     manual_token_refresh,
     sync_auth_status,
     sync_user_account_state,
@@ -52,6 +53,13 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 async def get_auth_config() -> dict[str, Any]:
     """Returns dynamic cloud gateway, website links, and auth settings to frontend."""
     return get_auth_config_data()
+
+
+@router.post("/oauth/start")
+async def start_desktop_oauth(request: Request, reuse: bool = False) -> dict[str, str]:
+    """Issues cloud Google OAuth URL with in-memory PKCE challenge and live loopback port."""
+    port = request.url.port
+    return {"oauth_url": issue_desktop_oauth_url(loopback_port=port, reuse=reuse)}
 
 
 @router.get("/me")

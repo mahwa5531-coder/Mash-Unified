@@ -91,38 +91,28 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     };
   }, [isAuthorizing, checkAuthStatus, stopPolling]);
 
-  const resolveGoogleOAuthUrl = useCallback(async (): Promise<string | null> => {
-    let cloudGatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL;
-    if (!cloudGatewayUrl) {
-      const res = await safeFetch(`${BASE_URL}/api/auth/config`);
-      if (res.status === 503) {
-        setAuthError("Unable to reach local MASH connector. Ensure backend is running.");
-        return null;
-      }
-      if (res.ok) {
-        try {
-          const cfg = await res.json();
-          if (cfg.gateway_url) cloudGatewayUrl = cfg.gateway_url;
-        } catch {}
-      }
+  const resolveGoogleOAuthUrl = useCallback(async (reuse = false): Promise<string | null> => {
+    const res = await safeFetch(`${BASE_URL}/api/auth/oauth/start?reuse=${reuse ? 'true' : 'false'}`, {
+      method: 'POST',
+    });
+    if (res.status === 503) {
+      setAuthError("Unable to reach local MASH connector. Ensure backend is running.");
+      return null;
     }
-
-    cloudGatewayUrl = (cloudGatewayUrl || "https://129-225-126-138.sslip.io").replace(/\/+$/, "");
-    let loopbackParam = "";
-    try {
-      const port = new URL(BASE_URL).port || "8000";
-      const portNum = Number(port);
-      if (Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535) {
-        loopbackParam = `?loopback_port=${portNum}`;
-      }
-    } catch {}
-    return `${cloudGatewayUrl}/v1/auth/oauth/google${loopbackParam}`;
+    if (res.ok) {
+      try {
+        const data = await res.json();
+        if (data.oauth_url) return data.oauth_url;
+      } catch {}
+    }
+    setAuthError("Unable to start Google sign-in. Please try again.");
+    return null;
   }, []);
 
   const handleLaunchGoogleAuth = async () => {
     setAuthError(null);
     setCopiedLink(false);
-    const oauthUrl = await resolveGoogleOAuthUrl();
+    const oauthUrl = await resolveGoogleOAuthUrl(false);
     if (!oauthUrl) return;
 
     try {
@@ -136,7 +126,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
 
   const handleCopySignInLink = async () => {
     setAuthError(null);
-    const oauthUrl = await resolveGoogleOAuthUrl();
+    const oauthUrl = await resolveGoogleOAuthUrl(true);
     if (!oauthUrl) return;
 
     try {

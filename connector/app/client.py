@@ -77,17 +77,20 @@ class MAShClient:
     # --- Authentication Lifecycle ---
 
     async def exchange_desktop_code(
-        self, code: str, device_name: str = "MASH Desktop"
+        self, code: str, device_name: str = "MASH Desktop", code_verifier: str | None = None
     ) -> dict[str, Any]:
         """Exchanges single-use mcode from browser OAuth for access + refresh token pair."""
+        payload: dict[str, Any] = {
+            "code": code,
+            "device_name": device_name,
+            "platform": "windows",
+        }
+        if code_verifier:
+            payload["code_verifier"] = code_verifier
         async with self._client() as client:
             resp = await client.post(
                 f"{self.base_url}/v1/auth/desktop/exchange",
-                json={
-                    "code": code,
-                    "device_name": device_name,
-                    "platform": "windows",
-                },
+                json=payload,
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
             )
             resp.raise_for_status()

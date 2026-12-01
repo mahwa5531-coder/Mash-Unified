@@ -32,6 +32,7 @@ from nexau.archs.platform.crypto_vault import (
 from pydantic import BaseModel
 
 from app.client import MAShClient
+from app.services.auth_cloud_sync import clear_pkce_verifier, get_pkce_verifier
 from app.services.auth_tokens import set_active_memory_tokens, token_expires_at
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,10 @@ async def login_account(payload: LoginPayload) -> dict[str, Any]:
 
     if payload.code:
         try:
-            exchange_data = await MAShClient().exchange_desktop_code(payload.code)
+            exchange_data = await MAShClient().exchange_desktop_code(
+                payload.code, code_verifier=get_pkce_verifier()
+            )
+            clear_pkce_verifier()
             user_info = exchange_data.get("user", {})
             payload.access_token = exchange_data.get("access_token")
             payload.refresh_token = exchange_data.get("refresh_token")
