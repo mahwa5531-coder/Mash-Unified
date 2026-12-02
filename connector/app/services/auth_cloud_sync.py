@@ -25,7 +25,6 @@ import threading
 from typing import Any
 
 import httpx
-from fastapi import HTTPException
 from nexau.archs.platform.crypto_vault import (
     _IN_MEMORY_AUTH_META,
     get_auth_metadata,
@@ -146,13 +145,6 @@ async def sync_user_account_state(token: str | None = None) -> dict[str, Any] | 
                             win["used_percent"] = win["percent"]
             meta["quota"] = quota_data
 
-        try:
-            usage_data = await client.get_usage(token)
-            if usage_data:
-                meta["usage"] = usage_data
-        except Exception as ue:
-            logger.debug("Cloud /v1/usage sync skipped: %s", ue)
-
         vault = load_secure_vault() or {}
         save_secure_vault(vault, meta)
         return data
@@ -228,28 +220,4 @@ async def get_current_user_state(fresh: bool = False) -> dict[str, Any]:
         "credits_remaining": meta.get("credits_remaining"),
         "accounts": meta.get("accounts", []),
         "has_access_token": bool(_IN_MEMORY_AUTH_META.get("access_token")),
-    }
-
-
-async def sync_auth_status() -> dict[str, Any]:
-    """Trigger /v1/me sync and report status for /api/auth/sync."""
-    data = await sync_user_account_state()
-    if data:
-        return {"status": "ok", "data": data}
-    if not get_auth_metadata().get("authenticated"):
-        return {"status": "auth_expired", "data": None}
-    return {"status": "offline", "data": None}
-
-
-async def manual_token_refresh() -> dict[str, Any]:
-    """Trigger access token rotation using the stored sliding refresh token."""
-    token = await ensure_valid_token()
-    if not token:
-        raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
-    meta = get_auth_metadata()
-    return {
-        "success": True,
-        "authenticated": True,
-        "email": meta.get("email"),
-        "credits_remaining": meta.get("credits_remaining"),
     }

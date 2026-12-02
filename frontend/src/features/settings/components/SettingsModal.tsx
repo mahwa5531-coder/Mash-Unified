@@ -15,8 +15,6 @@ interface SettingsModalProps {
   onClose: () => void;
   onThemeChange?: (isDark: boolean) => void;
   initialTab?: string;
-  currentProjectName?: string;
-  onProjectDeleted?: (projectName: string) => void;
   onSignOut?: () => void;
 }
 
@@ -62,7 +60,14 @@ export default function SettingsModal({
   }, [isOpen, initialTab]);
 
   const loadAuth = async (fresh = false) => {
-    if (fresh) setIsRefreshing(true);
+    if (fresh) {
+      // Stale-while-revalidate: paint cached quota immediately before cloud refresh.
+      if (!authInfo) {
+        const cached = await fetchAuthMe(false).catch(() => null);
+        if (cached) setAuthInfo(cached);
+      }
+      setIsRefreshing(true);
+    }
     try {
       const info = fresh ? await syncAuthUsage() : await fetchAuthMe(false);
       if (info) setAuthInfo(info);
@@ -70,7 +75,7 @@ export default function SettingsModal({
       console.warn("Failed to load auth:", err);
     } finally {
       if (fresh) {
-        setTimeout(() => setIsRefreshing(false), 500);
+        setIsRefreshing(false);
       }
     }
   };

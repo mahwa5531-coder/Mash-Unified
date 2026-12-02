@@ -180,33 +180,12 @@ async def get_file_content(
 
     p = Path(clean_path).expanduser()
     if not (p.is_absolute() and p.is_file()):
-        rel_path = clean_path.lstrip("/\\")
-        candidates: list[Path] = []
-        if session_id:
-            s_dir = get_session_brain_dir(session_id).resolve()
-            if s_dir.is_dir():
-                candidates.extend([
-                    s_dir / rel_path,
-                    s_dir / "working_papers" / rel_path,
-                    s_dir / "scratch" / rel_path,
-                    s_dir / ".user_uploaded" / rel_path,
-                ])
-            try:
-                # Lazy DB engine resolution: only query database when relative workspace resolution is needed
-                eng = _get_engine(engine)
-                ws = await resolve_session_workspace(eng, session_id)
-                if ws and ws.is_dir():
-                    candidates.extend([
-                        ws / rel_path,
-                        ws / "Audit_Deliverables" / rel_path,
-                    ])
-            except Exception:
-                pass
-        candidates.append(APP_WORKSPACE_ROOT / rel_path)
-        for cand in candidates:
-            if cand.is_file():
-                p = cand
-                break
+        from app.workspace import resolve_session_file_candidates
+
+        eng = _get_engine(engine) if session_id else None
+        found = await resolve_session_file_candidates(clean_path, session_id, eng)
+        if found is not None:
+            p = found
 
     p = p.resolve()
 

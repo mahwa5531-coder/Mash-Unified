@@ -28,8 +28,6 @@ declare global {
       version?: string;
       selectFolder?: () => Promise<string | null>;
     };
-    __TAURI__?: any;
-    pywebview?: any;
   }
 }
 

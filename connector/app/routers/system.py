@@ -222,36 +222,11 @@ async def open_system_file(request: OpenFileRequest):
     p = Path(clean_path).expanduser()
     if not (p.is_absolute() and p.exists()) and request.session_id:
         from app.dependencies import _engine as global_eng
-        from app.paths import get_session_brain_dir
-        from app.workspace import resolve_session_workspace, APP_WORKSPACE_ROOT
+        from app.workspace import resolve_session_file_candidates
 
-        rel_path = clean_path.lstrip("/\\")
-        candidates = []
-        s_dir = get_session_brain_dir(request.session_id).resolve()
-        if s_dir.is_dir():
-            candidates.extend([
-                s_dir / rel_path,
-                s_dir / "working_papers" / rel_path,
-                s_dir / "scratch" / rel_path,
-            ])
-        try:
-            ws = await resolve_session_workspace(global_eng, request.session_id)
-            if ws and ws.is_dir():
-                candidates.extend([
-                    ws / rel_path,
-                    ws / "Audit_Deliverables" / rel_path,
-                    ws / "working_papers" / rel_path,
-                ])
-        except Exception:
-            pass
-        candidates.extend([
-            Path.cwd() / rel_path,
-            APP_WORKSPACE_ROOT / rel_path,
-        ])
-        for cand in candidates:
-            if cand.is_file():
-                p = cand.resolve()
-                break
+        found = await resolve_session_file_candidates(clean_path, request.session_id, global_eng, include_cwd=True)
+        if found is not None:
+            p = found.resolve()
 
     p = p.resolve()
     if not p.exists():

@@ -38,8 +38,6 @@ from app.services.auth_cloud_sync import (
     get_auth_config_data,
     get_current_user_state,
     issue_desktop_oauth_url,
-    manual_token_refresh,
-    sync_auth_status,
     sync_user_account_state,
 )
 from app.services.auth_tokens import ensure_valid_token, token_expires_at as _token_expires_at
@@ -65,12 +63,6 @@ async def start_desktop_oauth(request: Request, reuse: bool = False) -> dict[str
 @router.get("/me")
 async def get_current_user_auth(fresh: bool = False) -> dict[str, Any]:
     return await get_current_user_state(fresh=fresh)
-
-
-@router.post("/sync")
-async def sync_auth_state() -> dict[str, Any]:
-    """Explicitly triggers sync with Cloud API /v1/me to refresh rolling quota and plan."""
-    return await sync_auth_status()
 
 
 @router.get("/callback", response_class=HTMLResponse)
@@ -103,12 +95,6 @@ async def handle_logout() -> dict[str, Any]:
     return await logout_account()
 
 
-@router.post("/refresh")
-async def handle_manual_refresh() -> dict[str, Any]:
-    """Triggers access token rotation using stored sliding refresh_token."""
-    return await manual_token_refresh()
-
-
 __all__ = [
     "LoginPayload",
     "SwitchAccountPayload",
@@ -117,11 +103,9 @@ __all__ = [
     "sync_user_account_state",
     "get_auth_config",
     "get_current_user_auth",
-    "sync_auth_state",
     "handle_browser_callback",
     "handle_login",
     "handle_account_switch",
     "handle_logout",
-    "handle_manual_refresh",
     "router",
 ]

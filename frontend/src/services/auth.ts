@@ -117,7 +117,7 @@ export async function fetchAuthConfig(): Promise<{ website_url?: string; pricing
 
 export async function syncAuthUsage(): Promise<AuthUser | null> {
   try {
-    await safeFetch(`${BASE_URL}/api/auth/sync`, { method: "POST" });
+    // ponytail: /api/auth/me?fresh=true already runs sync_user_account_state(); avoid double-syncing via /api/auth/sync.
     const updated = await fetchAuthMe(true);
     if (updated && (updated.authenticated || updated.offline) && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('mash:auth_updated', { detail: updated }));

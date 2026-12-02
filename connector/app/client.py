@@ -21,16 +21,19 @@ and OpenAI-compatible LLM routing against the MASh Cloud API.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import sys
-from typing import Any
+import weakref
+from typing import Any, AsyncIterator
 from urllib.parse import urlparse
 
 import httpx
 from nexau.archs.platform.app_config import AppConfig
 
 logger = logging.getLogger(__name__)
+_SHARED_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = weakref.WeakKeyDictionary()
 
 
 def _validate_cloud_gateway_url(url: str) -> str:
@@ -70,9 +73,24 @@ class MAShClient:
         self.base_url = _validate_cloud_gateway_url(base_url) if base_url else resolve_cloud_gateway_url()
         self.timeout = httpx.Timeout(connect=5.0, read=timeout, write=10.0, pool=10.0)
 
-    def _client(self, timeout: httpx.Timeout | float | None = None) -> httpx.AsyncClient:
-        """Disable redirect following so bearer/refresh tokens can never leak off-origin."""
-        return httpx.AsyncClient(timeout=timeout or self.timeout, follow_redirects=False)
+    @contextlib.asynccontextmanager
+    async def _client(self, timeout: httpx.Timeout | float | None = None) -> AsyncIterator[httpx.AsyncClient]:
+        """Yield a persistent keep-alive client (or scoped one for custom timeouts) with redirects disabled."""
+        if timeout is not None:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+                yield client
+            return
+        loop = asyncio.get_running_loop()
+        client = _SHARED_CLIENTS.get(loop)
+        if client is None or client.is_closed:
+            # ponytail: reuse TLS keep-alive pool per loop; WeakKeyDictionary drops closed test loops.
+            client = httpx.AsyncClient(
+                timeout=self.timeout,
+                follow_redirects=False,
+                limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=60.0),
+            )
+            _SHARED_CLIENTS[loop] = client
+        yield client
 
     # --- Authentication Lifecycle ---
 
@@ -153,19 +171,6 @@ class MAShClient:
                 logger.debug("Cloud /v1/me connect error (attempt %d), retrying in %.1fs", idx + 1, delay)
                 await asyncio.sleep(delay)
         raise RuntimeError("Unreachable get_me retry loop")
-
-    async def get_usage(self, access_token: str) -> dict[str, Any]:
-        """Fetches live token usage and percentage against quota from cloud."""
-        async with self._client() as client:
-            resp = await client.get(
-                f"{self.base_url}/v1/usage",
-                headers={
-                    "Authorization": f"Bearer {access_token}",
-                    "Accept": "application/json",
-                },
-            )
-            resp.raise_for_status()
-            return resp.json()
 
     async def get_config(self, access_token: str | None = None) -> dict[str, Any]:
         """Fetches client integration configuration from cloud."""

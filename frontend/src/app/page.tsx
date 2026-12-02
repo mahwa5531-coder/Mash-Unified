@@ -582,12 +582,6 @@ export default function Home() {
         onClose={() => setIsSettingsOpen(false)}
         onThemeChange={setIsDark}
         onSignOut={() => setAuthUser(null)}
-        currentProjectName={selectedSessionRepo && selectedSessionRepo !== 'No Repo' ? selectedSessionRepo : 'Mash'}
-        onProjectDeleted={(projectName) => {
-          if (selectedSessionRepo === projectName) {
-            handleNewSession('No Repo');
-          }
-        }}
       />
       {deleteError && (
         <div className="fixed bottom-4 right-4 z-50 max-w-sm w-full animate-in fade-in slide-in-from-bottom-2 duration-200">

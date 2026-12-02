@@ -21,30 +21,6 @@ export interface StreamWireEvent {
   [key: string]: any;
 }
 
-export function isHeartbeatComment(line: string): boolean {
-  return typeof line === 'string' && line.trim().startsWith(':');
-}
-
-export function stripSentinels(rawToken: string): string {
-  if (typeof rawToken !== 'string' || !rawToken) return '';
-  // QA-BUG-1 Fix: Require brackets so ordinary words ("done", "end", "empty") are never dropped from chat
-  if (/^\[(DONE|END|done|end|empty)\]$/i.test(rawToken.trim())) return '';
-  return rawToken
-    .replace(/(\s*\[(DONE|END|done|end)\]\s*)+$/gi, '');
-}
-
-export function extractTokenDelta(event: StreamWireEvent): string {
-  if (!event) return '';
-  const data = event.data && typeof event.data === 'object' ? event.data : {};
-  return stripSentinels(event.delta ?? data.delta ?? event.content ?? data.content ?? '');
-}
-
-export function extractThoughtDelta(event: StreamWireEvent): string {
-  if (!event) return '';
-  const data = event.data && typeof event.data === 'object' ? event.data : {};
-  return stripSentinels(event.delta ?? data.delta ?? event.content ?? data.content ?? '');
-}
-
 const messageArtifactCache = new WeakMap<Message, ArtifactItem[]>();
 
 export function getCachedArtifacts(msg: Message, isStreamingMsg: boolean): ArtifactItem[] {

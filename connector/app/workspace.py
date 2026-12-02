@@ -159,3 +159,42 @@ async def get_allowed_file_roots(engine: Any | None) -> list[Path]:
     _DYNAMIC_ROOTS_CACHE = (now, result)
     return result
 
+
+async def resolve_session_file_candidates(
+    rel_path: str,
+    session_id: str | None,
+    engine: Any = None,
+    *,
+    include_cwd: bool = False,
+) -> Path | None:
+    """Resolve a relative file path against session brain, workspace, and app workspace roots."""
+    clean_rel = rel_path.lstrip("/\\")
+    candidates: list[Path] = []
+    if session_id:
+        s_dir = get_session_brain_dir(session_id).resolve()
+        if s_dir.is_dir():
+            candidates.extend([
+                s_dir / clean_rel,
+                s_dir / "working_papers" / clean_rel,
+                s_dir / "scratch" / clean_rel,
+                s_dir / ".user_uploaded" / clean_rel,
+            ])
+        if engine is not None:
+            try:
+                ws = await resolve_session_workspace(engine, session_id)
+                if ws and ws.is_dir():
+                    candidates.extend([
+                        ws / clean_rel,
+                        ws / "Audit_Deliverables" / clean_rel,
+                        ws / "working_papers" / clean_rel,
+                    ])
+            except Exception:
+                pass
+    if include_cwd:
+        candidates.append(Path.cwd() / clean_rel)
+    candidates.append(APP_WORKSPACE_ROOT / clean_rel)
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+

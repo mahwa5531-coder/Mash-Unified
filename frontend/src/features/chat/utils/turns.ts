@@ -14,10 +14,6 @@ interface CachedTurnEntry {
 // structural sharing cache so completed past turns retain exact object references across 60fps streaming ticks
 const completedTurnCache = new Map<string, CachedTurnEntry>();
 
-export function clearTurnStructuralCache() {
-  completedTurnCache.clear();
-}
-
 // compute chat turn groupings in linear O(N) time with stable keys to avoid 120fps GC thrashing
 export function buildTurns(chatMessages: Message[]): Turn[] {
   const result: Turn[] = [];

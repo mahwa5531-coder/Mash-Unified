@@ -41,80 +41,27 @@ export function WindowTitleBar({
   }, []);
 
   const handleMinimize = () => {
-    if (typeof window !== 'undefined') {
-      const w = window as any;
-      // 1. Tauri Native IPC
-      if (w.__TAURI__?.window?.appWindow) {
-        w.__TAURI__.window.appWindow.minimize();
-        return;
-      }
-      // 2. Electron Native IPC
-      if (w.electronAPI?.minimize) {
-        w.electronAPI.minimize();
-        return;
-      }
-      // 3. PyWebView Native API
-      if (w.pywebview?.api?.minimize) {
-        w.pywebview.api.minimize();
-        return;
-      }
-    }
-    // In browser mode, window minimization cannot be forced by script without desktop IPC.
-    // Safe no-op without disruptive side-effects.
+    window.electronAPI?.minimize?.();
   };
 
   const handleMaximize = () => {
-    if (typeof window !== 'undefined') {
-      const w = window as any;
-      // 1. Tauri Native IPC
-      if (w.__TAURI__?.window?.appWindow) {
-        w.__TAURI__.window.appWindow.toggleMaximize().then(() => {
-          setIsMaximized((v) => !v);
-        }).catch(() => {});
-        return;
-      }
-      // 2. Electron Native IPC
-      if (w.electronAPI?.maximize) {
-        w.electronAPI.maximize();
-        // State updates reactively via native window-maximize-change event subscription
-        return;
-      }
-      // 3. PyWebView Native API
-      if (w.pywebview?.api?.toggle_maximize) {
-        w.pywebview.api.toggle_maximize();
-        setIsMaximized((v) => !v);
-        return;
-      }
+    if (window.electronAPI?.maximize) {
+      window.electronAPI.maximize();
+      return;
     }
-    // Browser fullscreen fallback
     setIsMaximized((v) => !v);
     if (onToggleFullscreen) onToggleFullscreen();
   };
 
   const handleClose = () => {
-    if (typeof window !== 'undefined') {
-      const w = window as any;
-      // 1. Tauri Native IPC
-      if (w.__TAURI__?.window?.appWindow) {
-        w.__TAURI__.window.appWindow.close();
-        return;
-      }
-      // 2. Electron Native IPC
-      if (w.electronAPI?.close) {
-        w.electronAPI.close();
-        return;
-      }
-      // 3. PyWebView Native API
-      if (w.pywebview?.api?.close) {
-        w.pywebview.api.close();
-        return;
-      }
-      // Browser fallback: gracefully attempt script window close without wiping conversation context
-      try {
-        window.close();
-      } catch {
-        // Ignored in browsers that block script window closure
-      }
+    if (window.electronAPI?.close) {
+      window.electronAPI.close();
+      return;
+    }
+    try {
+      window.close();
+    } catch {
+      // Ignored in browsers that block script window closure
     }
   };
 

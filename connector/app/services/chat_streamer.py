@@ -277,15 +277,14 @@ async def generate_chat_sse_stream(
 
 def build_shielded_chat_stream(
     request: Request, agent: Any, run_kwargs: dict[str, Any], user_id: str, session_id: str,
-    sm: Any = None, eng: Any = None, as_generator: bool = False,
-    client_request_id: str | None = None,
-) -> StreamingResponse | AsyncIterator[str]:
+    sm: Any = None, eng: Any = None, client_request_id: str | None = None,
+) -> StreamingResponse:
     """Build and return a FastAPI StreamingResponse wrapping the shielded SSE generator."""
     gen = generate_chat_sse_stream(
         request=request, agent=agent, run_kwargs=run_kwargs, user_id=user_id,
         session_id=session_id, sm=sm, eng=eng, client_request_id=client_request_id,
     )
-    return gen if as_generator else StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "Connection": "keep-alive"})
+    return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "Connection": "keep-alive"})
 
 
 async def stream_chat_query(
