@@ -1,8 +1,6 @@
 import hashlib
 from pathlib import Path
 
-import polars as pl
-
 from nexau.archs.platform.path_helpers import (
     get_project_cache_dir,
     get_session_brain_dir,
@@ -22,6 +20,8 @@ def parse_csv_to_markdown(
     path_obj = Path(file_path)
     if not path_obj.exists():
         return f"Error: CSV file not found at {file_path}"
+
+    import polars as pl
 
     stem = path_obj.stem
     path_hash = hashlib.sha256(str(path_obj.resolve()).lower().encode()).hexdigest()[:8]

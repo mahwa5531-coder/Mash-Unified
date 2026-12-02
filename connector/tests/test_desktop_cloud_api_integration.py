@@ -30,7 +30,6 @@ import respx
 from app.main import _build_agent_config
 from app.routers.auth import (
     LoginPayload,
-    SwitchAccountPayload,
     ensure_valid_token,
     handle_login,
 )
@@ -468,54 +467,6 @@ async def test_circuit_breaker_503_backoff_handling():
 # SUITE 6: Multi-Account Isolation in Desktop DPAPI Vault
 # ==============================================================================
 
-@pytest.mark.anyio
-async def test_multi_account_vault_switching():
-    """Scenario 6.1: Switching between multiple partner and associate accounts
-    guarantees complete credential and token isolation."""
-    # 1. Login Account A
-    acc_a = LoginPayload(
-        email="partner@auditfirm.com",
-        name="Lead Partner",
-        plan="enterprise",
-        access_token="jwt_partner_token",
-        refresh_token="nxr_partner_refresh",
-        credits_remaining=99999,
-    )
-    await handle_login(acc_a)
-
-    # 2. Login Account B
-    acc_b = LoginPayload(
-        email="associate@auditfirm.com",
-        name="Audit Associate",
-        plan="pro",
-        access_token="jwt_associate_token",
-        refresh_token="nxr_associate_refresh",
-        credits_remaining=500,
-    )
-    await handle_login(acc_b)
-
-    # 3. Active account is Associate
-    meta = get_auth_metadata()
-    assert meta["email"] == "associate@auditfirm.com"
-    vault = load_secure_vault()
-    assert "access_token" not in vault
-    assert "id_token" not in vault
-    assert _IN_MEMORY_AUTH_META["access_token"] == "jwt_associate_token"
-
-    # 4. Switch back to Partner
-    from app.routers.auth import handle_account_switch
-    await handle_account_switch(SwitchAccountPayload(email="partner@auditfirm.com"))
-
-    meta = get_auth_metadata()
-    assert meta["email"] == "partner@auditfirm.com"
-    assert meta["plan"] == "enterprise"
-    vault = load_secure_vault()
-    assert "access_token" not in vault
-    assert "id_token" not in vault
-    assert _IN_MEMORY_AUTH_META["access_token"] == "jwt_partner_token"
-    assert vault["refresh_token"] == "nxr_partner_refresh"
-
-
 # ==============================================================================
 # SUITE 7: Advanced Streaming & Edge-Case Fault Matrix (16 New Scenarios)
 # ==============================================================================
@@ -777,44 +728,6 @@ async def test_internal_server_500_normalization():
         data = resp.json()
         assert "stack" not in data # Zero internal leak
         assert data["request_id"] == "req_safe_0099"
-
-
-@pytest.mark.anyio
-async def test_cyclic_three_account_switching_isolation():
-    """Scenario 7.13: Three accounts (Partner, Senior, Junior) cycled without token or profile leakage."""
-    accounts = [
-        LoginPayload(email="partner@audit.com", name="Partner", plan="enterprise", access_token="jwt_p", credits_remaining=10000),
-        LoginPayload(email="senior@audit.com", name="Senior", plan="pro", access_token="jwt_s", credits_remaining=5000),
-        LoginPayload(email="junior@audit.com", name="Junior", plan="free", access_token="jwt_j", credits_remaining=500),
-    ]
-    for acc in accounts:
-        await handle_login(acc)
-
-    from app.routers.auth import handle_account_switch
-
-    # Cycle 1 -> Junior
-    await handle_account_switch(SwitchAccountPayload(email="junior@audit.com"))
-    v = load_secure_vault()
-    assert "access_token" not in v
-    assert "id_token" not in v
-    assert _IN_MEMORY_AUTH_META["access_token"] == "jwt_j"
-    assert get_auth_metadata()["plan"] == "free"
-
-    # Cycle 2 -> Senior
-    await handle_account_switch(SwitchAccountPayload(email="senior@audit.com"))
-    v = load_secure_vault()
-    assert "access_token" not in v
-    assert "id_token" not in v
-    assert _IN_MEMORY_AUTH_META["access_token"] == "jwt_s"
-    assert get_auth_metadata()["plan"] == "pro"
-
-    # Cycle 3 -> Partner
-    await handle_account_switch(SwitchAccountPayload(email="partner@audit.com"))
-    v = load_secure_vault()
-    assert "access_token" not in v
-    assert "id_token" not in v
-    assert _IN_MEMORY_AUTH_META["access_token"] == "jwt_p"
-    assert get_auth_metadata()["plan"] == "enterprise"
 
 
 @pytest.mark.anyio

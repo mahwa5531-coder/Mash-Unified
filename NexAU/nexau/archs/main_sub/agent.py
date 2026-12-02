@@ -602,6 +602,13 @@ class Agent:
                 return None
             if llm_config.api_type in ["openai_responses", "openai_chat_completion"]:
                 client_kwargs = llm_config.to_client_kwargs()
+                if "http_client" not in client_kwargs:
+                    import httpx
+                    from nexau.archs.platform.crypto_vault import update_quota_from_headers
+
+                    client_kwargs["http_client"] = httpx.Client(
+                        event_hooks={"response": [lambda r: update_quota_from_headers(r.headers)]}
+                    )
                 return openai.OpenAI(**client_kwargs)
             raise ValueError(f"Invalid API type: {llm_config.api_type}")
         except Exception as e:
@@ -621,6 +628,14 @@ class Agent:
                 return None
             if llm_config.api_type in ["openai_responses", "openai_chat_completion"]:
                 client_kwargs = llm_config.to_client_kwargs()
+                if "http_client" not in client_kwargs:
+                    import httpx
+                    from nexau.archs.platform.crypto_vault import update_quota_from_headers
+
+                    async def _on_resp(r: httpx.Response) -> None:
+                        update_quota_from_headers(r.headers)
+
+                    client_kwargs["http_client"] = httpx.AsyncClient(event_hooks={"response": [_on_resp]})
                 return openai.AsyncOpenAI(**client_kwargs)
             return None
         except Exception as e:

@@ -4,9 +4,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import polars as pl
-import python_calamine
-
 from nexau.archs.platform.path_helpers import (
     get_project_cache_dir,
     get_session_brain_dir,
@@ -130,6 +127,9 @@ def parse_excel_to_markdown(
     path_obj = Path(file_path)
     if not path_obj.exists():
         return f"Error: Excel file not found at {file_path}"
+
+    import polars as pl
+    import python_calamine
 
     stem = path_obj.stem
     path_hash = hashlib.sha256(str(path_obj.resolve()).lower().encode()).hexdigest()[:8]

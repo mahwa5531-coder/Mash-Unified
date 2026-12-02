@@ -308,3 +308,43 @@ def clear_vault() -> None:
             legacy_meta.unlink()
         except Exception:
             pass
+
+
+def update_quota_from_headers(headers: Any) -> None:
+    """Update cached 5h/weekly quota percentages from cloud X-Ratelimit-* response headers."""
+    if not headers:
+        return
+    windows_spec = (
+        ("5h", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens"),
+        ("weekly", "x-ratelimit-limit-tokens-weekly", "x-ratelimit-remaining-tokens-weekly"),
+    )
+    existing = {
+        w.get("window"): dict(w)
+        for w in (_IN_MEMORY_AUTH_META.get("quota") or {}).get("windows", [])
+        if isinstance(w, dict) and w.get("window")
+    }
+    updated = False
+    for win_name, limit_key, rem_key in windows_spec:
+        raw_limit = headers.get(limit_key)
+        raw_rem = headers.get(rem_key)
+        if raw_limit is None or raw_rem is None:
+            continue
+        try:
+            limit = int(raw_limit)
+            rem = max(0, int(raw_rem))
+            if limit <= 0:
+                continue
+            used = max(0, limit - rem)
+            pct = min(100, max(0, round((used * 100) / limit)))
+            entry = existing.get(win_name, {"window": win_name})
+            entry.update({"window": win_name, "used": used, "limit": limit, "percent": pct, "used_percent": pct})
+            existing[win_name] = entry
+            updated = True
+        except (TypeError, ValueError):
+            continue
+    if updated:
+        quota = dict(_IN_MEMORY_AUTH_META.get("quota") or {})
+        quota["windows"] = [existing[k] for k in ("5h", "weekly") if k in existing] + [
+            v for k, v in existing.items() if k not in ("5h", "weekly")
+        ]
+        _IN_MEMORY_AUTH_META["quota"] = quota

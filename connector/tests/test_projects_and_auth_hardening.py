@@ -618,43 +618,6 @@ async def test_cold_boot_transient_offline_recovers_on_network_restore(client, m
 
 
 @pytest.mark.anyio
-async def test_account_switch_credential_validation(client, monkeypatch):
-    """Verify switching between accounts updates auth state based on target credentials."""
-    import nexau.archs.platform.crypto_vault as cv
-
-    monkeypatch.delenv("LLM_API_KEY", raising=False)
-    cv.clear_vault()
-    cv._IN_MEMORY_AUTH_META.clear()
-
-    cv.save_secure_vault({
-        "active_account": "acc1@mash.local",
-        "refresh_token": "rt_acc1",
-        "accounts": {
-            "acc1@mash.local": {
-                "email": "acc1@mash.local",
-                "refresh_token": "rt_acc1",
-                "plan": "pro",
-            },
-            "acc2_no_creds@mash.local": {
-                "email": "acc2_no_creds@mash.local",
-                "plan": "free",
-            }
-        }
-    }, meta_dict={"authenticated": True, "email": "acc1@mash.local"})
-
-    # Switch to account with no credentials
-    res = client.post("/api/auth/switch", json={"email": "acc2_no_creds@mash.local"})
-    assert res.status_code == 200
-
-    # /api/auth/me must report authenticated: False
-    me = client.get("/api/auth/me")
-    assert me.status_code == 200
-    assert me.json()["authenticated"] is False
-
-    cv.clear_vault()
-
-
-@pytest.mark.anyio
 async def test_transient_5xx_with_expired_text_preserves_refresh_token(monkeypatch):
     """Verify HTTP 5xx bodies mentioning 'expired' do not wipe the 30-day DPAPI refresh token."""
     import httpx

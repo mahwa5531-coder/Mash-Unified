@@ -51,15 +51,6 @@ class LoginPayload(BaseModel):
     credits_remaining: int | None = None
 
 
-class SwitchAccountPayload(BaseModel):
-    email: str
-    name: str | None = None
-    api_key: str | None = None
-    access_token: str | None = None
-    refresh_token: str | None = None
-    plan: str | None = None
-
-
 def _activate_and_save_account(
     *,
     email: str,
@@ -208,59 +199,6 @@ async def login_account(payload: LoginPayload) -> dict[str, Any]:
         meta_accounts=meta_accounts,
     )
     return {"success": True, "authenticated": is_authenticated, "email": payload.email, "accounts": meta_accounts}
-
-
-async def switch_active_account(payload: SwitchAccountPayload) -> dict[str, Any]:
-    """Switch active session account credentials with zero token bleed."""
-    vault = load_secure_vault() or {}
-    meta = get_auth_metadata()
-    accounts = vault.get("accounts", {})
-    target = accounts.get(payload.email, {})
-
-    if payload.refresh_token:
-        target["refresh_token"] = payload.refresh_token
-    target["email"] = payload.email
-    accounts[payload.email] = target
-
-    acc_tokens = _IN_MEMORY_AUTH_META.get("account_tokens", {}).get(payload.email, {})
-    active_access = acc_tokens.get("access_token") or payload.access_token
-    active_id = acc_tokens.get("id_token") if acc_tokens.get("access_token") else None
-    active_exp = acc_tokens.get("expires_at") if acc_tokens.get("access_token") else None
-
-    api_key = payload.api_key or target.get("api_key")
-    has_creds = bool(active_access or target.get("refresh_token") or payload.refresh_token or api_key)
-
-    target_prof = _IN_MEMORY_AUTH_META.get("account_profiles", {}).get(payload.email, {})
-    resolved_name = payload.name or target_prof.get("name") or target.get("name") or "User"
-    resolved_plan = payload.plan or target_prof.get("plan") or target.get("plan")
-    resolved_credits = (
-        target_prof.get("credits_remaining")
-        if target_prof.get("credits_remaining") is not None
-        else target.get("credits_remaining")
-    )
-
-    _activate_and_save_account(
-        email=payload.email,
-        name=resolved_name,
-        plan=resolved_plan,
-        credits_remaining=resolved_credits,
-        accounts=accounts,
-        refresh_token=target.get("refresh_token"),
-        api_key=api_key,
-        access_token=active_access,
-        id_token=active_id,
-        expires_at=active_exp,
-        authenticated=has_creds,
-        meta_accounts=meta.get("accounts", []),
-    )
-    return {
-        "success": True,
-        "active_email": payload.email,
-        "name": resolved_name,
-        "plan": resolved_plan,
-        "credits_remaining": resolved_credits,
-        "accounts": meta.get("accounts", []),
-    }
 
 
 async def logout_account() -> dict[str, Any]:

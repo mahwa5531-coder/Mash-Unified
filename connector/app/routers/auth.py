@@ -28,11 +28,9 @@ from fastapi.responses import HTMLResponse
 
 from app.services.auth_accounts import (
     LoginPayload,
-    SwitchAccountPayload,
     login_account,
     logout_account,
     render_callback_html,
-    switch_active_account,
 )
 from app.services.auth_cloud_sync import (
     get_auth_config_data,
@@ -83,12 +81,6 @@ async def handle_login(payload: LoginPayload) -> dict[str, Any]:
     return await login_account(payload)
 
 
-@router.post("/switch")
-async def handle_account_switch(payload: SwitchAccountPayload) -> dict[str, Any]:
-    """Switches active session account credentials with zero token bleed."""
-    return await switch_active_account(payload)
-
-
 @router.post("/logout")
 async def handle_logout() -> dict[str, Any]:
     """Clears local secure vault on logout and revokes cloud session if present."""
@@ -97,7 +89,6 @@ async def handle_logout() -> dict[str, Any]:
 
 __all__ = [
     "LoginPayload",
-    "SwitchAccountPayload",
     "_token_expires_at",
     "ensure_valid_token",
     "sync_user_account_state",
@@ -105,7 +96,6 @@ __all__ = [
     "get_current_user_auth",
     "handle_browser_callback",
     "handle_login",
-    "handle_account_switch",
     "handle_logout",
     "router",
 ]
