@@ -77,7 +77,7 @@ export function SidebarFooter({
           type="button"
           onClick={() => onOpenSettings?.('account')}
           className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-white/[0.06] text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 text-xs font-medium transition-colors cursor-pointer"
-          title="Sign in to your MASH account"
+          title="Sign in to your CoAuditz account"
         >
           <User size={14} className="shrink-0 text-zinc-500 dark:text-zinc-400" />
           <span className="truncate">Sign In</span>

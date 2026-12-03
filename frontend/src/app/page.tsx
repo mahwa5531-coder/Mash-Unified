@@ -446,7 +446,7 @@ export default function Home() {
         <div className="flex flex-1 min-h-0 items-center justify-center">
           <div className="flex flex-col items-center gap-3">
             <div className="w-6 h-6 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin" />
-            <span className="text-xs font-mono tracking-wider text-zinc-500 uppercase">MASH</span>
+            <span className="text-xs font-mono tracking-wider text-zinc-500">CoAuditz</span>
           </div>
         </div>
       </div>
@@ -473,7 +473,7 @@ export default function Home() {
           {titleBar}
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[var(--bg-app)]">
             <div className="max-w-md p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl">
-              <h2 className="text-base font-semibold text-[var(--text-primary)] mb-2">MASH Recovered From Error</h2>
+              <h2 className="text-base font-semibold text-[var(--text-primary)] mb-2">CoAuditz Recovered From Error</h2>
               <p className="text-xs text-[var(--text-secondary)] mb-4 font-mono break-all">{error.message}</p>
               <button
                 type="button"

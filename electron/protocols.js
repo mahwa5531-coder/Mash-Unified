@@ -41,14 +41,16 @@ function registerPrivilegedSchemes() {
   ]);
 }
 
-// 2. Custom deep link protocol registration: mash://auth/callback?code=...
+// 2. Custom deep link protocol registration: coauditz:// and legacy mash://
 function setupDefaultProtocolClient() {
-  if (process.defaultApp) {
-    if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient('mash', process.execPath, [path.resolve(process.argv[1])]);
+  for (const scheme of ['coauditz', 'mash']) {
+    if (process.defaultApp) {
+      if (process.argv.length >= 2) {
+        app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])]);
+      }
+    } else {
+      app.setAsDefaultProtocolClient(scheme);
     }
-  } else {
-    app.setAsDefaultProtocolClient('mash');
   }
 }
 

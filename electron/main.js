@@ -97,7 +97,7 @@ app.on('second-instance', (_event, commandLine) => {
   });
 
   // Windows passes custom protocol URL in commandLine arguments
-  const deepLink = commandLine.find((arg) => arg.startsWith('mash://'));
+  const deepLink = commandLine.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://'));
   if (deepLink) {
     forwardDeepLinkToConnector(deepLink);
   }
@@ -175,7 +175,7 @@ app.whenReady().then(async () => {
       });
     await openOrFocusMainWindow();
 
-    const coldDeepLink = process.argv.find((arg) => arg.startsWith('mash://'));
+    const coldDeepLink = process.argv.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://'));
     if (coldDeepLink) {
       supervisorPromise.then((launched) => {
         if (launched) forwardDeepLinkToConnector(coldDeepLink);
@@ -207,8 +207,8 @@ app.whenReady().then(async () => {
     terminateConnector();
     await showFatalRecoveryDialog({
       mode: 'app',
-      message: 'Mash could not start',
-      detail: 'An unexpected startup error prevented Mash from opening. Restarting Mash usually resolves this.',
+      message: 'CoAuditz could not start',
+      detail: 'An unexpected startup error prevented CoAuditz from opening. Restarting CoAuditz usually resolves this.',
     });
   }
 });

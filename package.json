@@ -1,12 +1,12 @@
 {
-  "name": "mash",
-  "productName": "Mash",
+  "name": "coauditz",
+  "productName": "CoAuditz",
   "version": "0.1.0",
-  "description": "Mash — Autonomous Financial Forensic Auditor",
-  "homepage": "https://mash.ai",
+  "description": "CoAuditz — Autonomous Financial Forensic Auditor",
+  "homepage": "https://coauditz.ai",
   "author": {
-    "name": "Mash Team",
-    "email": "support@mash.ai"
+    "name": "CoAuditz Team",
+    "email": "support@coauditz.ai"
   },
   "main": "electron/main.js",
   "scripts": {
@@ -18,12 +18,12 @@
     "build:desktop": "npm run clean:dist && npm run build:frontend && npm run build:backend:clean && electron-builder --win nsis"
   },
   "build": {
-    "appId": "com.mash.desktop",
-    "productName": "Mash",
+    "appId": "com.coauditz.desktop",
+    "productName": "CoAuditz",
     "protocols": [
       {
-        "name": "Mash Protocol",
-        "schemes": ["mash"]
+        "name": "CoAuditz Protocol",
+        "schemes": ["coauditz", "mash"]
       }
     ],
     "electronLanguages": ["en-US", "en"],
@@ -52,7 +52,7 @@
         ]
       }
     ],
-    "artifactName": "Mash-Setup-${version}.${ext}",
+    "artifactName": "CoAuditz-Setup-${version}.${ext}",
     "publish": {
       "provider": "generic",
       "url": "https://download.mash-ai.workers.dev"
@@ -71,8 +71,8 @@
       "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Mash",
-      "uninstallDisplayName": "Mash",
+      "shortcutName": "CoAuditz",
+      "uninstallDisplayName": "CoAuditz",
       "installerIcon": "build/installerIcon.ico",
       "uninstallerIcon": "build/uninstallerIcon.ico",
       "installerHeader": "build/installerHeader.bmp",

@@ -96,7 +96,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
       method: 'POST',
     });
     if (res.status === 503) {
-      setAuthError("Unable to reach local MASH connector. Ensure backend is running.");
+      setAuthError("Unable to reach local CoAuditz connector. Ensure backend is running.");
       return null;
     }
     if (res.ok) {
@@ -161,16 +161,16 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
       )}
 
       <div className="flex flex-col items-center w-full max-w-[340px] text-center">
-        {/* Mash Brand Logo */}
+        {/* CoAuditz Brand Logo */}
         <div className="mb-4">
-          <MashBrandIcon size={36} />
+          <MashBrandIcon size={38} variant="dark" />
         </div>
 
         {!isAuthorizing ? (
           /* STATE 1: INITIAL SIGN-IN */
           <>
             <h1 className="text-[22px] sm:text-[24px] font-medium text-white tracking-tight mb-6">
-              Sign in to Mash
+              Sign in to CoAuditz
             </h1>
 
             <button

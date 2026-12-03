@@ -20,7 +20,7 @@ interface WindowTitleBarProps {
  */
 export function WindowTitleBar({
   onToggleFullscreen,
-  title: _title = "Mash — Autonomous Financial Forensic Auditor",
+  title: _title = "CoAuditz — Autonomous Financial Forensic Auditor",
 }: WindowTitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -73,9 +73,24 @@ export function WindowTitleBar({
     >
       {/* Left: Branding & App Identity */}
       <div className="flex items-center gap-2 px-3 h-full no-drag" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-        <span className="text-zinc-900 dark:text-zinc-100 font-semibold tracking-wider text-[11px]">
-          MASH
-        </span>
+        <img
+          src="/coauditz-wordmark.svg"
+          alt="CoAuditz"
+          height={13}
+          style={{ height: '13px', width: 'auto' }}
+          className="block dark:hidden shrink-0 select-none object-contain"
+          draggable={false}
+          decoding="async"
+        />
+        <img
+          src="/coauditz-wordmark-dark.svg"
+          alt="CoAuditz"
+          height={13}
+          style={{ height: '13px', width: 'auto' }}
+          className="hidden dark:block shrink-0 select-none object-contain"
+          draggable={false}
+          decoding="async"
+        />
       </div>
 
       {/* Center Draggable Spacer */}

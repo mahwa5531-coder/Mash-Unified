@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MASH",
-  description: "MASH Workspace",
+  title: "CoAuditz",
+  description: "CoAuditz Workspace",
 };
 
 export default function RootLayout({
