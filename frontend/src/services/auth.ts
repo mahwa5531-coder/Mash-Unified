@@ -34,6 +34,8 @@ export interface AuthUser {
   name?: string;
   plan?: string;
   subscription_status?: string;
+  restricted?: boolean;
+  restricted_reason?: string;
   quota?: QuotaInfo;
   usage?: UsageInfo;
   limits?: Record<string, number>;

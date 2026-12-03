@@ -268,6 +268,16 @@ export default function ChatCanvas({
     }
   }, [lastAiMsg?.error]);
 
+  // Auto-dismiss QuotaBanner when the user upgrades or a subsequent turn succeeds
+  useEffect(() => {
+    if (!showQuotaBanner) return;
+    const windows = authUser?.quota?.windows;
+    const stillExhausted = Array.isArray(windows) && windows.some((w) => (w.used_percent ?? w.percent ?? 0) >= 100);
+    if ((authUser?.plan?.toLowerCase() === 'pro' && windows && !stillExhausted) || (!lastAiMsg?.error && !isStreaming && turns.length > 0)) {
+      setShowQuotaBanner(false);
+    }
+  }, [showQuotaBanner, authUser?.plan, authUser?.quota, lastAiMsg?.error, isStreaming, turns.length]);
+
   const handleContinue = useCallback(() => {
     send(
       "Continue from where you were interrupted. Please pick up right where the previous step stopped without re-doing completed work."

@@ -26,6 +26,14 @@ export function SettingsAccountTab({ authInfo, siteUrls, onRequestSignOut }: Set
       </div>
 
       <div className="border border-zinc-200 dark:border-[#28282b] bg-zinc-50/50 dark:bg-[#121214] rounded-xl overflow-hidden divide-y divide-zinc-200 dark:divide-[#242427]">
+        {authInfo?.restricted && (
+          <div className="p-3.5 bg-red-500/10 text-red-700 dark:text-red-300 text-xs">
+            <div className="font-semibold">Account Restricted</div>
+            <div className="mt-0.5">
+              {authInfo.restricted_reason || 'Your account or subscription is currently suspended or inactive.'}
+            </div>
+          </div>
+        )}
         {/* Row 1: Plan Row */}
         <div className="p-3.5 flex items-center justify-between gap-4">
           <div className="space-y-0.5">
@@ -37,7 +45,7 @@ export function SettingsAccountTab({ authInfo, siteUrls, onRequestSignOut }: Set
             </div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">
               {isPro
-                ? 'Active monthly subscription via Razorpay.'
+                ? 'Active Pro subscription with higher rate limits.'
                 : 'You can upgrade to a Pro plan to receive higher rate limits.'}
             </div>
           </div>

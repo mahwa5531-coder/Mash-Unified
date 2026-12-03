@@ -133,6 +133,9 @@ async def sync_user_account_state(token: str | None = None) -> dict[str, Any] | 
         for field in ("subscription_status", "models", "limits"):
             if field in data:
                 meta[field] = data[field]
+        meta["restricted"] = bool(data.get("restricted", False))
+        if not meta["restricted"]:
+            meta.pop("restricted_reason", None)
 
         if "quota" in data:
             quota_data = data["quota"]
@@ -150,6 +153,12 @@ async def sync_user_account_state(token: str | None = None) -> dict[str, Any] | 
         return data
     except httpx.HTTPStatusError as exc:
         logger.warning("Cloud /v1/me returned HTTP %s: %s", exc.response.status_code, exc)
+        if exc.response.status_code == 403:
+            meta = get_auth_metadata()
+            meta["restricted"] = True
+            meta["restricted_reason"] = "Your account or subscription is currently suspended or inactive."
+            vault = load_secure_vault() or {}
+            save_secure_vault(vault, meta)
         return None
     except Exception as exc:
         logger.debug("Cloud /v1/me sync skipped or timed out: %s", exc)
@@ -213,6 +222,8 @@ async def get_current_user_state(fresh: bool = False) -> dict[str, Any]:
         "name": meta.get("name") or "User",
         "plan": meta.get("plan"),
         "subscription_status": meta.get("subscription_status"),
+        "restricted": bool(meta.get("restricted", False)),
+        "restricted_reason": meta.get("restricted_reason"),
         "quota": meta.get("quota"),
         "usage": meta.get("usage"),
         "limits": meta.get("limits"),
