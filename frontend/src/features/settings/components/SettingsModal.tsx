@@ -97,9 +97,9 @@ export default function SettingsModal({
 
   useEffect(() => {
     if (isOpen) {
-      void loadAuth(activeTab === 'usage');
+      void loadAuth(true);
     }
-  }, [isOpen, activeTab]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!mounted) return;

@@ -109,6 +109,8 @@ export default function Home() {
         if (user !== null) {
           if (user.authenticated || user.offline) {
             setAuthUser(user);
+            // ponytail: stale-while-revalidate on boot so cached vault quota never stays stale across restarts
+            if (user.authenticated) void syncAuthUsage();
           } else {
             setAuthUser(null);
           }
@@ -399,10 +401,18 @@ export default function Home() {
         }
       });
     };
+    const onAuthUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<AuthUser>).detail;
+      if (detail && (detail.authenticated || detail.offline)) {
+        setAuthUser(detail);
+      }
+    };
     window.addEventListener('mash:pricing_opened', onPricingOpened);
+    window.addEventListener('mash:auth_updated', onAuthUpdated);
     window.addEventListener('focus', onWindowFocus);
     return () => {
       window.removeEventListener('mash:pricing_opened', onPricingOpened);
+      window.removeEventListener('mash:auth_updated', onAuthUpdated);
       window.removeEventListener('focus', onWindowFocus);
     };
   }, []);

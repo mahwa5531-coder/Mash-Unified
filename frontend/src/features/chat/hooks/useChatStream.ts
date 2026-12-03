@@ -11,6 +11,7 @@ import { useSseBufferFlusher } from './useSseBufferFlusher';
 import { buildTurnArtifactMap, syncSessionSwitchingState } from './streamEventParser';
 import { executeToolApproval } from './streamToolManager';
 import { prepareSteerTurn, prepareTurnMessages, resolveActiveSession, stopSessionStream, executeSessionUndo, runChatStream } from './streamRetryManager';
+import { syncAuthUsage } from '@/services/auth';
 import type { PermissionMode } from '../components/composer/PermissionModeSelector';
 
 interface UseChatStreamOptions {
@@ -150,7 +151,10 @@ export function useChatStream({
       scheduleFlush,
       flushBuffer: () => flushActiveStreamBuffer(activeSid),
       onUpdateMessages: (msgs) => { if (activeSid === activeSessionIdRef.current) setChatMessages(msgs); },
-      onStreamEnd: () => { if (activeSid === activeSessionIdRef.current) setIsStreaming(false); },
+      onStreamEnd: () => {
+        if (activeSid === activeSessionIdRef.current) setIsStreaming(false);
+        void syncAuthUsage();
+      },
       scrollToBottom: () => {}, // Virtuoso followOutput manages stream following natively; no manual scrollTop yanking
       onAutoDispatchQueue: (msg) => handleSendMessage(msg, false, false, activeSid),
       onSyncSteeringQueue: (q) => { if (activeSid === activeSessionIdRef.current) steering.setQueuedMessages(q); },

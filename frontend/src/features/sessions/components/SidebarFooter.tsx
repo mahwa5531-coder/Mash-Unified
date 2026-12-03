@@ -23,17 +23,6 @@ export function SidebarFooter({
   const displayName = authUser?.name || authUser?.email?.split('@')[0] || 'Account';
   const planName = (authUser?.plan || 'Free').toUpperCase();
 
-  const maxQuotaPercent = React.useMemo(() => {
-    const windows = authUser?.quota?.windows;
-    if (!Array.isArray(windows) || windows.length === 0) return null;
-    let max = -1;
-    for (const w of windows) {
-      const val = w.percent ?? w.used_percent;
-      if (typeof val === 'number' && val > max) max = val;
-    }
-    return max >= 0 ? Math.round(max) : null;
-  }, [authUser?.quota?.windows]);
-
   return (
     <div
       data-testid="sidebar-footer"
@@ -64,11 +53,6 @@ export function SidebarFooter({
             </div>
             <div className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono flex items-center gap-1">
               <span>{planName}</span>
-              {maxQuotaPercent !== null && (
-                <span className="text-[9.5px] text-zinc-400 dark:text-zinc-500">
-                  · {maxQuotaPercent}%
-                </span>
-              )}
             </div>
           </div>
         </button>
