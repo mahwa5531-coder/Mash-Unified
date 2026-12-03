@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, screen, shell } = require('electron');
+const { app, BrowserWindow, nativeImage, screen, shell } = require('electron');
 const { getWindowStateFilePath, getPreloadPath } = require('./paths');
 const { showFatalRecoveryDialog, getAssignedApiUrl } = require('./supervisor');
 
@@ -160,6 +160,13 @@ function notifyMaximizeChange() {
 async function createMainWindow() {
   const windowState = loadWindowState();
 
+  const runtimeIconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'taskbar-icon.ico')
+    : path.join(__dirname, '../build/icon.ico');
+  const runtimeIcon = fs.existsSync(runtimeIconPath)
+    ? nativeImage.createFromPath(runtimeIconPath)
+    : undefined;
+
   const windowOptions = {
     width: windowState.width,
     height: windowState.height,
@@ -168,7 +175,7 @@ async function createMainWindow() {
     frame: false,
     backgroundColor: '#09090b',
     title: 'CoAuditz',
-    icon: path.join(__dirname, '../build/icon.ico'),
+    icon: runtimeIcon && !runtimeIcon.isEmpty() ? runtimeIcon : runtimeIconPath,
     show: false,
     webPreferences: {
       preload: getPreloadPath(),
@@ -185,6 +192,9 @@ async function createMainWindow() {
   }
 
   mainWindow = new BrowserWindow(windowOptions);
+  if (runtimeIcon && !runtimeIcon.isEmpty()) {
+    mainWindow.setIcon(runtimeIcon);
+  }
 
   // Initialize cached floating normal bounds
   cachedNormalBounds = {

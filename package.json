@@ -44,6 +44,10 @@
         "to": "desktop-icon.ico"
       },
       {
+        "from": "build/icon.ico",
+        "to": "taskbar-icon.ico"
+      },
+      {
         "from": "dist/bin/connector",
         "to": "bin/connector",
         "filter": [
