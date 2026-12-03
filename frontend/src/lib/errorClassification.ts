@@ -120,10 +120,24 @@ export function classifyError(
   }
 
   // 4a. TRANSIENT RATE / CONCURRENCY BURST (retry in a few seconds without triggering QuotaBanner)
+  const hasPlanQuotaSignal =
+    lower.includes("window_quota_exceeded") ||
+    lower.includes("quota") ||
+    lower.includes("5-hour") ||
+    lower.includes("5h") ||
+    lower.includes("burst") ||
+    lower.includes("weekly") ||
+    lower.includes("plan") ||
+    lower.includes("allocation");
+
   const isTransientBurst =
-    (lower.includes("rate_limited") || lower.includes("concurrency_limit")) &&
-    !lower.includes("window_quota_exceeded") &&
-    !lower.includes("quota");
+    !hasPlanQuotaSignal &&
+    (lower.includes("rate_limited") ||
+      lower.includes("concurrency_limit") ||
+      lower.includes("too many requests") ||
+      lower.includes("requests per minute") ||
+      /\brpm\b/.test(lower) ||
+      lower.includes("rate limit"));
 
   if (isTransientBurst) {
     return {

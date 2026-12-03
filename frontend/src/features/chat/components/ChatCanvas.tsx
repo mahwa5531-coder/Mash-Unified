@@ -18,7 +18,7 @@ import { ChatHistoryLoadState } from './ChatHistoryLoadState';
 import { cleanUserPromptForComposer } from '@/features/chat/utils/sessionHistoryParser';
 import { fetchSessionPermissions, updateSessionPermissionMode } from '@/services/sessions';
 import type { PermissionMode } from './composer/PermissionModeSelector';
-import { openPricingPage, type AuthUser } from '@/services/auth';
+import { openPricingPage, syncAuthUsage, type AuthUser } from '@/services/auth';
 
 interface ChatCanvasProps {
   sessionId: string | null;
@@ -259,11 +259,12 @@ export default function ChatCanvas({
   const lastTurn = turns[turns.length - 1];
   const lastAiMsg = lastTurn?.aiMsgs[lastTurn.aiMsgs.length - 1];
 
-  // Trigger quota banner ONLY if backend/model returns a rate limit or quota exceeded error
+  // Trigger quota banner ONLY if backend/model returns a quota exceeded error, and immediately sync live /v1/me
   useEffect(() => {
     const classified = classifyError(lastAiMsg?.error);
     if (classified?.category === 'quota') {
       setShowQuotaBanner(true);
+      void syncAuthUsage();
     }
   }, [lastAiMsg?.error]);
 
@@ -427,21 +428,47 @@ export default function ChatCanvas({
           )}
 
           {/* Quota Banner */}
-          {showQuotaBanner && (
-            <div className="mb-2 w-full max-w-4xl mx-auto px-1">
-              <QuotaBanner
-                open={showQuotaBanner}
-                onOpenChange={setShowQuotaBanner}
-                refreshDate={
-                  authUser?.quota?.windows?.find((w) => (w.used_percent ?? w.percent ?? 0) >= 100)?.resets_at ??
-                  authUser?.quota?.windows?.find((w) => Boolean(w.resets_at))?.resets_at ??
-                  authUser?.quota?.windows?.[0]?.resets_at
-                }
-                onSeePlans={() => openPricingPage()}
-                onDismiss={() => setShowQuotaBanner(false)}
-              />
-            </div>
-          )}
+          {showQuotaBanner && (() => {
+            const errLower = (lastAiMsg?.error || '').toLowerCase();
+            const exhaustedWin =
+              authUser?.quota?.windows?.find((w) => (w.used_percent ?? w.percent ?? 0) >= 100) ??
+              authUser?.quota?.windows?.find((w) =>
+                errLower.includes('weekly') || errLower.includes('7d')
+                  ? w.window === 'weekly'
+                  : errLower.includes('5h') || errLower.includes('5-hour') || errLower.includes('burst')
+                    ? w.window === '5h'
+                    : false
+              );
+            const isWeekly =
+              exhaustedWin?.window === 'weekly' ||
+              (!exhaustedWin && (errLower.includes('weekly') || errLower.includes('7-day') || errLower.includes('7d')));
+            const isFiveHour =
+              exhaustedWin?.window === '5h' ||
+              (!exhaustedWin && (errLower.includes('5h') || errLower.includes('5-hour') || errLower.includes('burst')));
+            const quotaTitle = isWeekly
+              ? 'Weekly limit reached'
+              : isFiveHour
+                ? '5-hour burst limit reached'
+                : 'Plan quota limit reached';
+            const errorResetsMatch = (lastAiMsg?.error || '').match(/"resets_at"\s*:\s*"([^"]+)"/);
+            const liveRefreshDate =
+              errorResetsMatch?.[1] ??
+              exhaustedWin?.resets_at ??
+              authUser?.quota?.windows?.find((w) => Boolean(w.resets_at))?.resets_at;
+
+            return (
+              <div className="mb-2 w-full max-w-4xl mx-auto px-1">
+                <QuotaBanner
+                  open={showQuotaBanner}
+                  onOpenChange={setShowQuotaBanner}
+                  title={quotaTitle}
+                  refreshDate={liveRefreshDate}
+                  onSeePlans={() => openPricingPage()}
+                  onDismiss={() => setShowQuotaBanner(false)}
+                />
+              </div>
+            );
+          })()}
 
           {/* Invalid Media Banner (Attachment Limit Exceeded) */}
           {showInvalidMediaBanner && (

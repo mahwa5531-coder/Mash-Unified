@@ -36,6 +36,14 @@ assert.strictEqual(r4.title, 'Plan Token Quota Reached');
 assert.strictEqual(r4.actionType, 'quota');
 console.log("✓ Quota error correctly classified");
 
+// 4b. Transient RPM / Too Many Requests (must NOT trigger Plan Quota banner)
+const r4b = classifyError("HTTP 429: Too many requests (RPM rate limit exceeded)");
+assert(r4b !== null);
+assert.strictEqual(r4b.category, 'service_error');
+assert.strictEqual(r4b.title, 'Too Many Requests');
+assert.strictEqual(r4b.actionType, 'retry');
+console.log("✓ Transient RPM 429 correctly classified as retryable service_error");
+
 // 5. Auth
 const r5 = classifyError("HTTP 401: Authentication required. Please sign in to MASH.");
 assert(r5 !== null);
