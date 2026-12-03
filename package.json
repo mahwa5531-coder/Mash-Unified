@@ -40,6 +40,10 @@
     ],
     "extraResources": [
       {
+        "from": "build/desktop-shortcut-icon.ico",
+        "to": "desktop-icon.ico"
+      },
+      {
         "from": "dist/bin/connector",
         "to": "bin/connector",
         "filter": [
@@ -78,7 +82,8 @@
       "installerHeader": "build/installerHeader.bmp",
       "installerHeaderIcon": "build/installerHeaderIcon.ico",
       "installerSidebar": "build/installerSidebar.bmp",
-      "uninstallerSidebar": "build/uninstallerSidebar.bmp"
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "include": "build/installer.nsh"
     }
   },
   "dependencies": {

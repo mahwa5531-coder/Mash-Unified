@@ -78,16 +78,16 @@ jobs:
       - name: Clean Install, Live Prompt & Uninstall Smoke Test
         shell: powershell
         run: |
-          $setupExe = (Get-ChildItem "dist/release/Mash-Setup-*.exe" | Select-Object -First 1).FullName
-          if (-not $setupExe) { throw "Mash-Setup installer not found in dist/release/" }
+          $setupExe = (Get-ChildItem "dist/release/CoAuditz-Setup-*.exe" | Select-Object -First 1).FullName
+          if (-not $setupExe) { throw "CoAuditz-Setup installer not found in dist/release/" }
           $installProc = Start-Process -FilePath $setupExe -ArgumentList "/S" -Wait -PassThru
           if ($installProc.ExitCode -ne 0) { throw "NSIS installer failed with exit code $($installProc.ExitCode)" }
-          $installDir = Join-Path $env:LOCALAPPDATA "Programs\mash"
-          $installedExe = Join-Path $installDir "Mash.exe"
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs\coauditz"
+          $installedExe = Join-Path $installDir "CoAuditz.exe"
           if (-not (Test-Path $installedExe)) { throw "Installed executable missing at $installedExe" }
           node tests/test_mock_llm_desktop_e2e.js "--exe=$installedExe"
           if ($LASTEXITCODE -ne 0) { throw "Clean-PATH desktop live prompt E2E failed ($LASTEXITCODE)" }
-          $uninstaller = Join-Path $installDir "Uninstall Mash.exe"
+          $uninstaller = Join-Path $installDir "Uninstall CoAuditz.exe"
           if (-not (Test-Path $uninstaller)) { throw "Uninstaller missing at $uninstaller" }
           Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
           $deadline = (Get-Date).AddSeconds(15)
@@ -104,7 +104,7 @@ jobs:
       - name: Upload Installer Artifacts to Workflow Run
         uses: actions/upload-artifact@v4
         with:
-          name: Mash-Windows-Installer
+          name: CoAuditz-Windows-Installer
           path: |
             dist/release/*.exe
             dist/release/latest.yml
