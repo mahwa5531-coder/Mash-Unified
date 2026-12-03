@@ -48,12 +48,6 @@ function formatResetDisplay(resetsAt: string, isFiveHour: boolean): { exact: str
   return { exact, relative };
 }
 
-function formatTokenCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(n);
-}
-
 export function SettingsUsageTab({ authInfo, isRefreshing, onRefresh }: SettingsUsageTabProps) {
   const planName = (authInfo?.plan || 'Free').toUpperCase();
   const windows = authInfo?.quota?.windows ?? [];
@@ -110,8 +104,6 @@ export function SettingsUsageTab({ authInfo, isRefreshing, onRefresh }: Settings
             // Circumference for r=12 is ~75.4
             const strokeDashoffset = 75.4 * (1 - remainingPct / 100);
             const resetInfo = win.resets_at ? formatResetDisplay(win.resets_at, isFiveHour) : null;
-            const hasTokens = typeof win.quota_tokens === 'number' && win.quota_tokens > 0;
-            const usedTokens = typeof win.used_tokens === 'number' ? win.used_tokens : 0;
 
             return (
               <div key={win.window} className="p-3.5 space-y-2.5">
@@ -135,11 +127,6 @@ export function SettingsUsageTab({ authInfo, isRefreshing, onRefresh }: Settings
                       ) : (
                         <span>
                           {isFiveHour ? '5-hour rolling burst allowance.' : '7-day rolling usage allowance.'}
-                        </span>
-                      )}
-                      {hasTokens && (
-                        <span className="ml-1.5 font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
-                          · {formatTokenCount(usedTokens)} / {formatTokenCount(win.quota_tokens!)} tokens used
                         </span>
                       )}
                     </div>
