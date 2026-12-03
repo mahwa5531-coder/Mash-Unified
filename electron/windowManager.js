@@ -161,7 +161,7 @@ async function createMainWindow() {
   const windowState = loadWindowState();
 
   const runtimeIconPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'taskbar-icon.ico')
+    ? path.join(process.resourcesPath, 'app-icon.ico')
     : path.join(__dirname, '../build/icon.ico');
   const runtimeIcon = fs.existsSync(runtimeIconPath)
     ? nativeImage.createFromPath(runtimeIconPath)

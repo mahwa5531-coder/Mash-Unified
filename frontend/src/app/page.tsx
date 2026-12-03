@@ -455,7 +455,7 @@ export default function Home() {
 
   if (!authUser || (!authUser.authenticated && !authUser.offline)) {
     return (
-      <div className="flex flex-col h-screen w-full bg-[#0e0e11] overflow-hidden">
+      <div className="flex flex-col h-screen w-full bg-[#FAF9F6] dark:bg-[#0e0e11] overflow-hidden">
         {titleBar}
         <DesktopSignInView
           onAuthSuccess={(user) => setAuthUser(user)}

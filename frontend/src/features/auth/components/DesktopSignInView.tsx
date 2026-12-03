@@ -148,36 +148,36 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
   return (
     <div
       className={cn(
-        "relative flex flex-col min-h-screen w-full items-center justify-center bg-[#0e0e11] text-white p-6 font-sans select-none",
+        "relative flex flex-col min-h-screen w-full items-center justify-center bg-[#FAF9F6] dark:bg-[#0e0e11] text-slate-900 dark:text-white p-6 font-sans select-none transition-colors",
         className
       )}
     >
       {/* Top 3-second toast notification on Copy */}
       {copiedLink && (
-        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-zinc-900 border border-zinc-700/80 text-zinc-200 text-xs font-medium shadow-lg flex items-center gap-1.5 animate-in fade-in slide-in-from-top-2 duration-150">
-          <Check size={13} className="text-zinc-300 shrink-0" />
+        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700/80 text-slate-800 dark:text-zinc-200 text-xs font-medium shadow-lg flex items-center gap-1.5 animate-in fade-in slide-in-from-top-2 duration-150">
+          <Check size={13} className="text-slate-600 dark:text-zinc-300 shrink-0" />
           <span>Copied sign-in link</span>
         </div>
       )}
 
       <div className="flex flex-col items-center w-full max-w-[340px] text-center">
-        {/* CoAuditz Brand Logo */}
+        {/* CoAuditz Brand Logo (auto-switches gradient in light mode / crisp white in dark mode) */}
         <div className="mb-4">
-          <MashBrandIcon size={38} variant="dark" />
+          <MashBrandIcon size={40} />
         </div>
 
         {!isAuthorizing ? (
           /* STATE 1: INITIAL SIGN-IN */
           <>
-            <h1 className="text-[22px] sm:text-[24px] font-medium text-white tracking-tight mb-6">
-              Sign in to CoAuditz
+            <h1 className="text-[22px] sm:text-[24px] font-medium text-slate-900 dark:text-white tracking-tight mb-6">
+              Welcome to CoAuditz
             </h1>
 
             <button
               key="google-signin-btn"
               type="button"
               onClick={handleLaunchGoogleAuth}
-              className="w-full h-11 rounded-full bg-zinc-100 hover:bg-white text-zinc-950 text-[13px] font-medium transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-sm active:scale-[0.99]"
+              className="w-full h-11 rounded-full bg-white hover:bg-slate-50 border border-slate-300 dark:border-transparent dark:bg-zinc-100 dark:hover:bg-white text-slate-900 dark:text-zinc-950 text-[13px] font-medium transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-sm active:scale-[0.99]"
             >
               {/* Google 4-Color G icon */}
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
@@ -204,7 +204,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
         ) : (
           /* STATE 2: WAITING FOR BROWSER SIGN-IN */
           <>
-            <p className="text-[13px] text-zinc-400 mb-5">
+            <p className="text-[13px] text-slate-600 dark:text-zinc-400 mb-5">
               Continue signing in with your browser
             </p>
 
@@ -212,17 +212,17 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
               key="cancel-signin-btn"
               type="button"
               onClick={handleCancelSignIn}
-              className="w-full h-11 rounded-full bg-transparent hover:bg-zinc-900 border border-zinc-800 text-zinc-200 text-[13px] font-medium transition-colors flex items-center justify-center cursor-pointer active:scale-[0.99]"
+              className="w-full h-11 rounded-full bg-transparent hover:bg-slate-100 dark:hover:bg-zinc-900 border border-slate-300 dark:border-zinc-800 text-slate-700 dark:text-zinc-200 text-[13px] font-medium transition-colors flex items-center justify-center cursor-pointer active:scale-[0.99]"
             >
               Cancel sign-in
             </button>
 
-            <div className="mt-5 flex items-center justify-center gap-2 text-[12px] text-zinc-500">
+            <div className="mt-5 flex items-center justify-center gap-2 text-[12px] text-slate-500 dark:text-zinc-500">
               <span>Browser didn&apos;t open?</span>
               <button
                 type="button"
                 onClick={handleCopySignInLink}
-                className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-950 dark:text-zinc-300 dark:hover:text-white font-medium transition-colors cursor-pointer"
               >
                 <Copy size={13} className="shrink-0" />
                 <span>Copy sign-in link</span>
@@ -232,7 +232,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
         )}
 
         {authError && (
-          <div className="mt-4 w-full p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-[11px] leading-tight text-center">
+          <div className="mt-4 w-full p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-[11px] leading-tight text-center">
             {authError}
           </div>
         )}
