@@ -89,7 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Clean-PATH desktop live prompt E2E failed ($LASTEXITCODE)" }
           $uninstaller = Join-Path $installDir "Uninstall CoAuditz.exe"
           if (-not (Test-Path $uninstaller)) { throw "Uninstaller missing at $uninstaller" }
-          Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
+          Start-Process -FilePath $uninstaller -ArgumentList "/currentuser", "/S" -Wait
           $deadline = (Get-Date).AddSeconds(15)
           while ((Test-Path $installedExe) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
           if (Test-Path $installedExe) { throw "Uninstaller left installed binary behind at $installedExe" }
