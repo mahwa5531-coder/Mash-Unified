@@ -33,13 +33,14 @@ def anyio_backend():
 from unittest.mock import patch
 
 
-def test_path_helpers_resolution():
+def test_path_helpers_resolution(tmp_path, monkeypatch):
     """Verify that path helpers return the exact expected directory structure."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     home = get_nexau_home()
-    assert home == Path.home() / ".mash"
+    assert home == tmp_path / ".ledgervouch"
 
     db_path = get_database_path()
-    assert db_path == home / "database" / "mash.db"
+    assert db_path == home / "database" / "ledgervouch.db"
 
     proj_id = "test_proj_123"
     sess_id = "test_sess_456"
@@ -185,7 +186,7 @@ def test_session_brain_legacy_fallback(tmp_path):
     legacy_session_brain.mkdir(parents=True, exist_ok=True)
     (legacy_session_brain / "note.txt").write_text("legacy note", encoding="utf-8")
 
-    mash_home = fake_home / ".mash"
+    mash_home = fake_home / ".ledgervouch"
 
     with patch("pathlib.Path.home", return_value=fake_home):
         with patch("nexau.archs.platform.path_helpers.get_nexau_home", return_value=mash_home):
@@ -203,7 +204,7 @@ def test_app_config_legacy_fallback(tmp_path):
     legacy_settings_file = legacy_settings_dir / "settings.json"
     legacy_settings_file.write_text('{"theme": "cyberpunk_neon", "trusted_folders": ["/var/legacy"]}', encoding="utf-8")
 
-    mash_home = fake_home / ".mash"
+    mash_home = fake_home / ".ledgervouch"
 
     from nexau.archs.platform.app_config import AppConfig
 

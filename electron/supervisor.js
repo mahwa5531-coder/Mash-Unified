@@ -106,7 +106,7 @@ function resolveMainLogPath() {
 async function showFatalRecoveryDialog({
   isMissingBinary = false,
   mode = 'backend',
-  message = 'Mash could not start',
+  message = 'LedgerVouch could not start',
   detail,
 } = {}) {
   if (isQuitting || fatalDialogOpen || !dialog || typeof dialog.showMessageBox !== 'function') {
@@ -116,16 +116,16 @@ async function showFatalRecoveryDialog({
   try {
     let heading = message;
     let body = detail || (isMissingBinary
-      ? 'A required application file is missing or blocked. Reinstalling Mash or checking antivirus settings may resolve this.'
-      : 'A required background service stopped unexpectedly. Restarting Mash usually resolves this.');
+      ? 'A required application file is missing or blocked. Reinstalling LedgerVouch or checking antivirus settings may resolve this.'
+      : 'A required background service stopped unexpectedly. Restarting LedgerVouch usually resolves this.');
 
     while (!isQuitting) {
       const { response } = await dialog.showMessageBox({
         type: 'error',
-        title: 'Mash',
+        title: 'LedgerVouch',
         message: heading,
         detail: body,
-        buttons: ['Restart Mash', 'Open Log File', 'Quit'],
+        buttons: ['Restart LedgerVouch', 'Open Log File', 'Quit'],
         defaultId: 0,
         cancelId: 2,
         noLink: true,
@@ -167,8 +167,8 @@ async function showFatalRecoveryDialog({
           return;
         } catch (err) {
           log.error('[Supervisor] Manual restart failed:', err?.message || err);
-          heading = 'Mash still could not start';
-          body = 'Restarting the background service failed. You can try again, inspect the log file, or quit Mash.';
+          heading = 'LedgerVouch still could not start';
+          body = 'Restarting the background service failed. You can try again, inspect the log file, or quit LedgerVouch.';
           continue;
         }
       }
@@ -428,7 +428,7 @@ async function restartBackendSupervisor({ isRespawn = false, allocateFreshPort =
 
 // 5. OAuth Deep Link Forwarder
 function forwardDeepLinkToConnector(rawUrl) {
-  if (!rawUrl || !rawUrl.startsWith('mash://')) return;
+  if (!rawUrl || !rawUrl.startsWith('ledgervouch://')) return;
   try {
     const parsed = new URL(rawUrl);
     const code = parsed.searchParams.get('code');

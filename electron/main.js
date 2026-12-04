@@ -97,7 +97,7 @@ app.on('second-instance', (_event, commandLine) => {
   });
 
   // Windows passes custom protocol URL in commandLine arguments
-  const deepLink = commandLine.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://') || arg.startsWith('ledgervouch://'));
+  const deepLink = commandLine.find((arg) => arg.startsWith('ledgervouch://'));
   if (deepLink) {
     forwardDeepLinkToConnector(deepLink);
   }
@@ -175,7 +175,7 @@ app.whenReady().then(async () => {
       });
     await openOrFocusMainWindow();
 
-    const coldDeepLink = process.argv.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://') || arg.startsWith('ledgervouch://'));
+    const coldDeepLink = process.argv.find((arg) => arg.startsWith('ledgervouch://'));
     if (coldDeepLink) {
       supervisorPromise.then((launched) => {
         if (launched) forwardDeepLinkToConnector(coldDeepLink);

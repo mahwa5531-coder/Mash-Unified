@@ -95,7 +95,7 @@ class MAShClient:
     # --- Authentication Lifecycle ---
 
     async def exchange_desktop_code(
-        self, code: str, device_name: str = "MASH Desktop", code_verifier: str | None = None
+        self, code: str, device_name: str = "LedgerVouch Desktop", code_verifier: str | None = None
     ) -> dict[str, Any]:
         """Exchanges single-use mcode from browser OAuth for access + refresh token pair."""
         payload: dict[str, Any] = {

@@ -76,8 +76,8 @@ export function WindowTitleBar({
         <img
           src="/ledgervouch-wordmark.svg"
           alt="LedgerVouch"
-          height={13}
-          style={{ height: '13px', width: 'auto' }}
+          height={19}
+          style={{ height: '19px', width: 'auto' }}
           className="block dark:hidden shrink-0 select-none object-contain"
           draggable={false}
           decoding="async"
@@ -85,8 +85,8 @@ export function WindowTitleBar({
         <img
           src="/ledgervouch-wordmark-dark.svg"
           alt="LedgerVouch"
-          height={13}
-          style={{ height: '13px', width: 'auto' }}
+          height={19}
+          style={{ height: '19px', width: 'auto' }}
           className="hidden dark:block shrink-0 select-none object-contain"
           draggable={false}
           decoding="async"

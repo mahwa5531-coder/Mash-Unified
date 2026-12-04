@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 
 from nexau.archs.platform.path_helpers import (
+    get_nexau_home,
     get_project_cache_dir,
     get_session_brain_dir,
 )
@@ -32,7 +33,7 @@ def parse_csv_to_markdown(
     elif project_id:
         cache_dir = get_project_cache_dir(project_id) / bundle_name
     else:
-        cache_dir = Path.home() / ".nexau" / "cache" / bundle_name
+        cache_dir = get_nexau_home() / "cache" / bundle_name
 
     # Check for binary file before attempting tabular parsing
     try:

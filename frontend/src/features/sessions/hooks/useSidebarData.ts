@@ -116,13 +116,13 @@ export function useSidebarData({
 }: UseSidebarDataProps) {
   // Synchronous lazy initializers eliminate cold boot empty-to-loaded layout jump
   const [sessions, setSessions] = useState<SessionItem[]>(() => {
-    return loadCache<SessionItem[]>('mash_cached_sessions', [], 'nexau_cached_sessions');
+    return loadCache<SessionItem[]>('mash_cached_sessions', []);
   });
   const [registeredProjects, setRegisteredProjects] = useState<ProjectItem[]>(() => {
-    return loadCache<ProjectItem[]>('mash_cached_projects', [], 'nexau_cached_projects');
+    return loadCache<ProjectItem[]>('mash_cached_projects', []);
   });
   const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(() => {
-    const saved = loadCache<string[]>('mash_pinned_sessions', [], 'nexau_pinned_sessions');
+    const saved = loadCache<string[]>('mash_pinned_sessions', []);
     return new Set(saved);
   });
   const [loading, setLoading] = useState<boolean>(true);
@@ -137,11 +137,11 @@ export function useSidebarData({
   // Hydration fallback sync
   useEffect(() => {
     try {
-      const s = loadCache<SessionItem[]>('mash_cached_sessions', [], 'nexau_cached_sessions');
+      const s = loadCache<SessionItem[]>('mash_cached_sessions', []);
       if (s.length > 0 && sessions.length === 0) {
         setSessions(s);
       }
-      const saved = loadCache<string[]>('mash_pinned_sessions', [], 'nexau_pinned_sessions');
+      const saved = loadCache<string[]>('mash_pinned_sessions', []);
       if (saved.length > 0 && pinnedSessionIds.size === 0) setPinnedSessionIds(new Set(saved));
     } catch {}
   }, []);
@@ -150,7 +150,7 @@ export function useSidebarData({
     setPinnedSessionIds(prev => {
       const next = new Set(prev);
       if (!next.delete(sessionId)) next.add(sessionId);
-      setCache('mash_pinned_sessions', Array.from(next), 'nexau_pinned_sessions');
+      setCache('mash_pinned_sessions', Array.from(next));
       return next;
     });
   };
@@ -279,14 +279,14 @@ export function useSidebarData({
         // 3. Strictly sort reconciled sessions descending by activity timestamp (newest first)
         reconciled.sort((a, b) => getSessionTimestamp(b) - getSessionTimestamp(a));
 
-        setCache('mash_cached_sessions', reconciled, 'nexau_cached_sessions');
+        setCache('mash_cached_sessions', reconciled);
         return reconciled;
       });
 
       if (projectsRes.ok) {
         const safeProjects = Array.isArray(projectsRes.data) ? projectsRes.data : [];
         setRegisteredProjects(safeProjects);
-        setCache('mash_cached_projects', safeProjects, 'nexau_cached_projects');
+        setCache('mash_cached_projects', safeProjects);
       }
       errorCountRef.current = 0;
     } catch (err) {
@@ -356,7 +356,7 @@ export function useSidebarData({
           const seen = new Set<string>();
           updated = [newSession, ...prev].filter(s => !seen.has(s.session_id) && seen.add(s.session_id));
         }
-        setCache('mash_cached_sessions', updated, 'nexau_cached_sessions');
+        setCache('mash_cached_sessions', updated);
         return updated;
       });
     }, 0);

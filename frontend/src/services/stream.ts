@@ -29,7 +29,7 @@ export function formatErrorMessage(rawErr: string): string {
     return innerMsg || "Plan token quota reached. Please wait for your renewal window or upgrade tier.";
   }
   if (rawErr.includes("401") || rawErr.toLowerCase().includes("unauthorized")) {
-    return "API authentication failed. Please sign in to your MASH account.";
+    return "API authentication failed. Please sign in to your LedgerVouch account.";
   }
   if (innerMsg) {
     return innerMsg;

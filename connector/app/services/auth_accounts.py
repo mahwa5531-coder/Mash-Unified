@@ -222,7 +222,7 @@ def render_callback_html(success: bool, error_message: str = "") -> str:
         <!DOCTYPE html>
         <html>
         <head>
-            <title>MASH Desktop - Signed In</title>
+            <title>LedgerVouch Desktop - Signed In</title>
             <style>
                 body { background: #0a0a0c; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }
                 .card { background: #161618; border: 1px solid rgba(255,255,255,0.1); padding: 32px 48px; border-radius: 16px; box-shadow: 0 16px 32px rgba(0,0,0,0.4); max-width: 400px; }
@@ -234,7 +234,7 @@ def render_callback_html(success: bool, error_message: str = "") -> str:
             <div class="card">
                 <div style="font-size: 40px; margin-bottom: 16px; color: #10b981;">✓</div>
                 <h2>Authentication Successful</h2>
-                <p>Your desktop app has been unlocked. You may close this tab and return to MASH.</p>
+                <p>Your desktop app has been unlocked. You may close this tab and return to LedgerVouch.</p>
                 <script>setTimeout(() => { window.close(); }, 1200);</script>
             </div>
         </body>

@@ -40,7 +40,7 @@ async def create_quick_project(request: QuickProjectRequest, engine: DatabaseEng
         if not clean_name:
             clean_name = f"Project-{int(time.time())}"
 
-    # Target directory: Documents first, MashProjects fallback if Documents is protected
+    # Target directory: Documents first, LedgerVouchProjects fallback if Documents is protected
     target_dir = None
     try:
         docs_dir = Path.home() / "Documents"
@@ -48,7 +48,7 @@ async def create_quick_project(request: QuickProjectRequest, engine: DatabaseEng
         target_dir = docs_dir / clean_name
         target_dir.mkdir(parents=True, exist_ok=True)
     except Exception:
-        fallback_dir = Path.home() / "MashProjects"
+        fallback_dir = Path.home() / "LedgerVouchProjects"
         fallback_dir.mkdir(parents=True, exist_ok=True)
         target_dir = fallback_dir / clean_name
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -261,15 +261,19 @@ async def delete_project(project_id: str, engine: DatabaseEngineDep):
     except Exception as e:
         logger.error(f"Error listing sessions during project deletion: {e}")
 
-    # 2. Clean up project storage directory in .nexau and .mash (~/.mash/projects/ and ~/.nexau/projects/)
-    for root in [(get_nexau_home() / "projects").resolve(), (Path.home() / ".nexau" / "projects").resolve()]:
+    # 2. Clean up project storage directory in .ledgervouch, .mash, and .nexau
+    for root in [
+        (get_nexau_home() / "projects").resolve(),
+        (Path.home() / ".mash" / "projects").resolve(),
+        (Path.home() / ".nexau" / "projects").resolve(),
+    ]:
         proj_dir = (root / str(project.id)).resolve()
         if proj_dir.exists() and proj_dir.is_relative_to(root) and proj_dir != root:
             shutil.rmtree(proj_dir, ignore_errors=True)
 
-    # 3. Clean up .mash and .nexau metadata directory inside the workspace folder if it exists (local user files preserved!)
+    # 3. Clean up .ledgervouch, .mash, and .nexau metadata directory inside the workspace folder if it exists (local user files preserved!)
     if project.local_folder_path and os.path.isdir(project.local_folder_path):
-        for hidden_dir in [".mash", ".nexau"]:
+        for hidden_dir in [".ledgervouch", ".mash", ".nexau"]:
             local_meta = os.path.join(project.local_folder_path, hidden_dir)
             if os.path.exists(local_meta):
                 shutil.rmtree(local_meta, ignore_errors=True)

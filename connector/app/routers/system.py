@@ -177,6 +177,7 @@ async def resolve_folder_endpoint(request: ResolveFolderRequest):
         home / "Desktop" / name,
         home / "Downloads" / name,
         home / "projects" / name,
+        home / ".ledgervouch" / "projects" / name,
         home / ".mash" / "projects" / name,
         Path.cwd() / name,
     ]

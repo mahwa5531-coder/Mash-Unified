@@ -23,7 +23,7 @@ def get_base_allowed_roots() -> list[Path]:
     global _BASE_ROOTS
     if _BASE_ROOTS is None:
         roots = [APP_WORKSPACE_ROOT.resolve()]
-        for folder in [".mash", ".nexau"]:
+        for folder in [".ledgervouch", ".mash", ".nexau"]:
             roots.append((Path.home() / folder / "brain").resolve())
         _BASE_ROOTS = list(dict.fromkeys(roots))
     return _BASE_ROOTS

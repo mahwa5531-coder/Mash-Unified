@@ -23,7 +23,7 @@
     "protocols": [
       {
         "name": "LedgerVouch Protocol",
-        "schemes": ["ledgervouch", "coauditz", "mash"]
+        "schemes": ["ledgervouch"]
       }
     ],
     "electronLanguages": ["en-US", "en"],

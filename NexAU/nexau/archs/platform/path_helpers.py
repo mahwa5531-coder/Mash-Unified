@@ -55,12 +55,12 @@ def is_windows_host() -> bool:
 
 
 def get_nexau_home() -> Path:
-    """Return the global ~/.mash directory (honors MASH_HOME / NEXAU_HOME env overrides)."""
-    env_override = os.environ.get("MASH_HOME") or os.environ.get("NEXAU_HOME")
+    """Return the global ~/.ledgervouch directory (honors LEDGERVOUCH_HOME / MASH_HOME / NEXAU_HOME overrides)."""
+    env_override = os.environ.get("LEDGERVOUCH_HOME") or os.environ.get("MASH_HOME") or os.environ.get("NEXAU_HOME")
     if env_override:
         p = Path(env_override).resolve()
     else:
-        p = Path.home() / ".mash"
+        p = Path.home() / ".ledgervouch"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -69,24 +69,29 @@ get_mash_home = get_nexau_home
 
 
 def get_database_path() -> Path:
-    """Return the unified SQLite database path (~/.mash/database/mash.db).
-    Automatically scaffolds ~/.mash/database/ and migrates legacy root DB files if present.
+    """Return the unified SQLite database path (~/.ledgervouch/database/ledgervouch.db).
+    Automatically scaffolds ~/.ledgervouch/database/ and migrates legacy DB files if present.
     """
     db_dir = get_mash_home() / "database"
     db_dir.mkdir(parents=True, exist_ok=True)
-    new_db = db_dir / "mash.db"
-    legacy_db = get_mash_home() / "nexau.db"
-    if not legacy_db.exists():
-        legacy_db = Path.home() / ".nexau" / "database" / "nexau.db"
-    if legacy_db.exists() and not new_db.exists():
-        for suffix in ["", "-wal", "-shm"]:
-            src = Path(str(legacy_db) + suffix)
-            dst = db_dir / f"mash.db{suffix}"
-            if src.exists():
-                try:
-                    shutil.copy2(str(src), str(dst))
-                except Exception:
-                    pass
+    new_db = db_dir / "ledgervouch.db"
+    if not new_db.exists():
+        legacy_candidates = [
+            get_mash_home() / "mash.db",
+            get_mash_home() / "nexau.db",
+            Path.home() / ".mash" / "database" / "mash.db",
+            Path.home() / ".nexau" / "database" / "nexau.db",
+        ]
+        legacy_db = next((c for c in legacy_candidates if c.exists()), None)
+        if legacy_db is not None:
+            for suffix in ["", "-wal", "-shm"]:
+                src = Path(str(legacy_db) + suffix)
+                dst = db_dir / f"ledgervouch.db{suffix}"
+                if src.exists():
+                    try:
+                        shutil.copy2(str(src), str(dst))
+                    except Exception:
+                        pass
     return new_db
 
 
@@ -145,16 +150,18 @@ def get_session_brain_dir(session_id: str | None = None, project_id: str | None 
         if not d.is_relative_to(brain_root) or d == brain_root:
             raise ValueError(f"Directory traversal detected for session_id: {session_id!r}")
         if not d.exists():
-            legacy_brain = (Path.home() / ".nexau" / "brain" / safe_sid).resolve()
-            legacy_root = (Path.home() / ".nexau" / "brain").resolve()
-            if legacy_brain.exists() and legacy_brain.is_relative_to(legacy_root):
-                return legacy_brain
+            for legacy_folder in (".mash", ".nexau"):
+                legacy_root = (Path.home() / legacy_folder / "brain").resolve()
+                legacy_brain = (legacy_root / safe_sid).resolve()
+                if legacy_brain.exists() and legacy_brain.is_relative_to(legacy_root):
+                    return legacy_brain
         d.mkdir(parents=True, exist_ok=True)
         return d
     if not brain_root.exists():
-        legacy_root = (Path.home() / ".nexau" / "brain").resolve()
-        if legacy_root.exists():
-            return legacy_root
+        for legacy_folder in (".mash", ".nexau"):
+            legacy_root = (Path.home() / legacy_folder / "brain").resolve()
+            if legacy_root.exists():
+                return legacy_root
     brain_root.mkdir(parents=True, exist_ok=True)
     return brain_root
 
@@ -180,11 +187,20 @@ def safe_rmtree_session_brain(session_id: str, brain_dir: str | Path | None = No
     safe_sid = validate_safe_id(session_id, "session_id")
     mash_home = get_mash_home().resolve()
     mash_brain_root = (mash_home / "brain").resolve()
+    legacy_mash_home = (Path.home() / ".mash").resolve()
+    legacy_mash_brain_root = (legacy_mash_home / "brain").resolve()
     legacy_nexau_home = (Path.home() / ".nexau").resolve()
     legacy_nexau_brain_root = (legacy_nexau_home / "brain").resolve()
 
-    allowed_roots = [mash_brain_root, legacy_nexau_brain_root]
-    protected_dirs = {mash_home, mash_brain_root, legacy_nexau_home, legacy_nexau_brain_root}
+    allowed_roots = [mash_brain_root, legacy_mash_brain_root, legacy_nexau_brain_root]
+    protected_dirs = {
+        mash_home,
+        mash_brain_root,
+        legacy_mash_home,
+        legacy_mash_brain_root,
+        legacy_nexau_home,
+        legacy_nexau_brain_root,
+    }
 
     targets: list[Path] = []
     if brain_dir:
@@ -195,10 +211,10 @@ def safe_rmtree_session_brain(session_id: str, brain_dir: str | Path | None = No
             if alt != target and alt.exists() and alt not in targets:
                 targets.append(alt)
     else:
-        targets.append((mash_brain_root / safe_sid).resolve())
-        legacy_target = (legacy_nexau_brain_root / safe_sid).resolve()
-        if legacy_target.exists() and legacy_target not in targets:
-            targets.append(legacy_target)
+        for root in allowed_roots:
+            candidate = (root / safe_sid).resolve()
+            if (root == mash_brain_root or candidate.exists()) and candidate not in targets:
+                targets.append(candidate)
 
     # Hard confinement invariants
     for t in targets:
@@ -261,11 +277,15 @@ def scaffold_workspace_storage(workspace_path: str | Path) -> Path:
         ws.mkdir(parents=True, exist_ok=True)
 
     (ws / "Audit_Deliverables").mkdir(parents=True, exist_ok=True)
-    (ws / ".mash" / "cache").mkdir(parents=True, exist_ok=True)
+    (ws / ".ledgervouch" / "cache").mkdir(parents=True, exist_ok=True)
 
-    ws_meta = ws / ".mash" / "workspace.json"
-    if not ws_meta.exists() and (ws / ".nexau" / "workspace.json").exists():
-        ws_meta = ws / ".nexau" / "workspace.json"
+    ws_meta = ws / ".ledgervouch" / "workspace.json"
+    if not ws_meta.exists():
+        for legacy_dir in (".mash", ".nexau"):
+            legacy_meta = ws / legacy_dir / "workspace.json"
+            if legacy_meta.exists():
+                ws_meta = legacy_meta
+                break
     if not ws_meta.exists():
         import json
         from datetime import datetime

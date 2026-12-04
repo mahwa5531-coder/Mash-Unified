@@ -161,10 +161,12 @@ def load_secure_vault() -> dict[str, Any] | None:
     target_file = VAULT_FILE
     is_legacy_source = False
     if not target_file.exists():
-        legacy_file = Path.home() / ".nexau" / "auth.vault"
-        if legacy_file.exists():
-            target_file = legacy_file
-            is_legacy_source = True
+        for legacy_dir in (".mash", ".nexau"):
+            legacy_file = Path.home() / legacy_dir / "auth.vault"
+            if legacy_file.exists():
+                target_file = legacy_file
+                is_legacy_source = True
+                break
         else:
             return None
 
@@ -296,12 +298,13 @@ def clear_vault() -> None:
             VAULT_FILE.unlink()
         except Exception:
             pass
-    legacy_vault = Path.home() / ".nexau" / "auth.vault"
-    if legacy_vault.exists():
-        try:
-            legacy_vault.unlink()
-        except Exception:
-            pass
+    for legacy_dir in (".mash", ".nexau"):
+        legacy_vault = Path.home() / legacy_dir / "auth.vault"
+        if legacy_vault.exists():
+            try:
+                legacy_vault.unlink()
+            except Exception:
+                pass
     legacy_meta = get_nexau_home() / "auth_meta.json"
     if legacy_meta.exists():
         try:

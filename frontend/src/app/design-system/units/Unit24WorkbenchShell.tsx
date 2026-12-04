@@ -96,7 +96,7 @@ export function Unit24WorkbenchShell() {
           className="h-[420px] rounded-xl border border-[var(--m-border)] shadow-md"
           titleBar={
             <div className="h-[30px] bg-[var(--bg-sidebar)] flex items-center justify-between px-3 text-[11px] text-zinc-500 dark:text-zinc-400 select-none shrink-0">
-              <span className="font-semibold tracking-wider text-zinc-900 dark:text-zinc-100">CoAuditz</span>
+              <span className="font-semibold tracking-wider text-zinc-900 dark:text-zinc-100">LedgerVouch</span>
               <span className="font-mono text-[10px]">Window Frame Row 1 (Merged Chrome)</span>
             </div>
           }
@@ -145,7 +145,7 @@ export function Unit24WorkbenchShell() {
               <SidebarFooter
                 isScrolled={canScrollUp || canScrollDown}
                 canScrollDown={canScrollDown}
-                authUser={{ authenticated: true, name: 'Rama', email: 'rama@coauditz.ai', plan: 'pro', quota: { windows: [{ percent: 18 }] } } as any}
+                authUser={{ authenticated: true, name: 'Rama', email: 'rama@ledgervouch.com', plan: 'pro', quota: { windows: [{ percent: 18 }] } } as any}
               />
             </div>
           }
@@ -155,7 +155,7 @@ export function Unit24WorkbenchShell() {
                 {!isSidebarOpen && (
                   <SidebarBrandToggle onToggle={() => setIsSidebarOpen(true)} title="Expand sidebar" />
                 )}
-                <span className="text-zinc-500 dark:text-zinc-400">CoAuditz</span>
+                <span className="text-zinc-500 dark:text-zinc-400">LedgerVouch</span>
                 <span className="text-zinc-400 dark:text-zinc-600">/</span>
                 <span className="font-medium text-zinc-800 dark:text-zinc-200">Audit Report Verification</span>
               </div>
@@ -186,7 +186,7 @@ export function Unit24WorkbenchShell() {
                 <p>Chat feed + Composer live together inside the rounded inset box, framed cleanly by outer chrome (--bg-sidebar).</p>
               </div>
               <div className="max-w-md mx-auto w-full rounded-xl border border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#141416] px-3 py-2 text-xs text-zinc-500 dark:text-zinc-400">
-                Ask CoAuditz about your workspace...
+                Ask LedgerVouch about your workspace...
               </div>
             </div>
           }

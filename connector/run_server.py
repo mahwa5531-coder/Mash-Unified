@@ -57,9 +57,9 @@ def _forward_pip_to_uv(pip_args: list[str]) -> None:
     # For install, ensure --target points to user env
     if pip_args and pip_args[0] == "install" and "--target" not in pip_args:
         py_env = (
-            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Mash" / "python_env"
+            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "LedgerVouch" / "python_env"
             if sys.platform == "win32"
-            else Path.home() / ".local" / "share" / "mash" / "python_env"
+            else Path.home() / ".local" / "share" / "ledgervouch" / "python_env"
         )
         py_env.mkdir(parents=True, exist_ok=True)
         cmd.extend(["--target", str(py_env)])

@@ -347,7 +347,7 @@ async def stream_chat_query(
         if not live_token or live_token == "bearer-pending-auth":
             if _IN_MEMORY_AUTH_META.get("offline"):
                 raise HTTPException(status_code=503, detail="No internet connection. Reconnect to send new prompts.")
-            raise HTTPException(status_code=401, detail="Authentication required. Please sign in to MASH.")
+            raise HTTPException(status_code=401, detail="Authentication required. Please sign in to LedgerVouch.")
 
         eng = None
         with contextlib.suppress(Exception):

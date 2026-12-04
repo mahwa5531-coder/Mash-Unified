@@ -159,6 +159,7 @@ def _find_task_log_candidates(clean_id: str) -> list[Path]:
     raw_bases = [
         get_mash_home() / "brain",
         get_nexau_home() / "brain",
+        Path.home() / ".ledgervouch" / "brain",
         Path.home() / ".mash" / "brain",
         Path.home() / ".nexau" / "brain",
     ]

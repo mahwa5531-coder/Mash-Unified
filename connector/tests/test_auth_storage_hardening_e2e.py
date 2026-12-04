@@ -97,6 +97,7 @@ def mock_mash_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     mash_dir = home_dir / ".mash"
     nexau_dir = home_dir / ".nexau"
 
+    monkeypatch.delenv("LEDGERVOUCH_HOME", raising=False)
     monkeypatch.delenv("MASH_HOME", raising=False)
     monkeypatch.delenv("NEXAU_HOME", raising=False)
     monkeypatch.setenv("USERPROFILE", str(home_dir))
@@ -338,7 +339,7 @@ def test_tier1_storage_standardization_under_mash(mock_mash_env):
     assert get_nexau_home() == expected_mash
 
     db_path = get_database_path()
-    assert db_path == expected_mash / "database" / "mash.db"
+    assert db_path == expected_mash / "database" / "ledgervouch.db"
 
     brain_dir = get_session_brain_dir("test_session_123")
     assert brain_dir.is_relative_to(expected_mash / "brain")

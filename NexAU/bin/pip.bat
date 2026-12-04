@@ -2,7 +2,7 @@
 set "BIN_DIR=%~dp0"
 setlocal
 if not defined LOCALAPPDATA set "LOCALAPPDATA=%USERPROFILE%\AppData\Local"
-set "MASH_PY_ENV=%LOCALAPPDATA%\Mash\python_env"
+set "MASH_PY_ENV=%LOCALAPPDATA%\LedgerVouch\python_env"
 if not exist "%MASH_PY_ENV%" mkdir "%MASH_PY_ENV%" 2>nul
 
 rem ponytail: --python points uv at bundled python.exe so it never hunts for system Python

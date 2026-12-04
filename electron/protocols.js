@@ -41,9 +41,9 @@ function registerPrivilegedSchemes() {
   ]);
 }
 
-// 2. Custom deep link protocol registration: ledgervouch://, coauditz://, and legacy mash://
+// 2. Custom deep link protocol registration: ledgervouch://
 function setupDefaultProtocolClient() {
-  for (const scheme of ['ledgervouch', 'coauditz', 'mash']) {
+  for (const scheme of ['ledgervouch']) {
     if (process.defaultApp) {
       if (process.argv.length >= 2) {
         app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])]);

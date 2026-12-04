@@ -188,7 +188,7 @@ export function classifyError(
     return {
       category: 'auth',
       title: 'Authentication Required',
-      description: 'Your session has expired or requires authorization. Please sign in to MASH to continue.',
+      description: 'Your session has expired or requires authorization. Please sign in to LedgerVouch to continue.',
       rawDetails: raw,
       errorId: errorId || undefined,
       actionType: 'auth',

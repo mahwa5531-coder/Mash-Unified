@@ -210,7 +210,7 @@ export function cleanupSessionStorage(sessionId: string): void {
   const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : (typeof localStorage !== 'undefined' ? localStorage : null);
   if (!storage) return;
   try {
-    for (const key of ['mash_pinned_sessions', 'nexau_pinned_sessions']) {
+    for (const key of ['mash_pinned_sessions']) {
       const pinnedRaw = storage.getItem(key);
       if (pinnedRaw) {
         try {
@@ -223,7 +223,7 @@ export function cleanupSessionStorage(sessionId: string): void {
       }
     }
 
-    for (const key of ['mash_archived_session_ids', 'nexau_archived_session_ids']) {
+    for (const key of ['mash_archived_session_ids']) {
       const archivedRaw = storage.getItem(key);
       if (archivedRaw) {
         try {
@@ -236,7 +236,7 @@ export function cleanupSessionStorage(sessionId: string): void {
       }
     }
 
-    for (const key of ['mash_cached_sessions', 'nexau_cached_sessions']) {
+    for (const key of ['mash_cached_sessions']) {
       const cachedRaw = storage.getItem(key);
       if (cachedRaw) {
         try {

@@ -77,6 +77,7 @@ async def test_concurrent_sse_streams():
 
     sid1 = f"sess_concurrent_a_{int(time.time()*1000)}"
     sid2 = f"sess_concurrent_b_{int(time.time()*1000)}"
+    ws_name = f"ConcurrentTestRepo_{int(time.time()*1000)}"
 
     print(f"Launching Stream A ({sid1}) and Stream B ({sid2}) simultaneously...")
 
@@ -85,7 +86,7 @@ async def test_concurrent_sse_streams():
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             # Both run concurrently
             results = await asyncio.gather(
-                stream_session(client, sid1, "Say 'Alpha stream 123'", "Mash"),
+                stream_session(client, sid1, "Say 'Alpha stream 123'", ws_name),
                 stream_session(client, sid2, "Say 'Beta stream 456'", "No Repo"),
                 return_exceptions=True,
             )
@@ -109,7 +110,7 @@ async def test_concurrent_sse_streams():
             sess_b = sessions_map[sid2]
 
             assert sess_a["section"] == "workspace"
-            assert sess_a["workspace_uri"] == "Mash"
+            assert sess_a["workspace_uri"] == ws_name
 
             assert sess_b["section"] == "conversation"
             assert sess_b["workspace_uri"] == "No Repo"
