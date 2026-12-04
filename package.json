@@ -1,11 +1,11 @@
 {
-  "name": "coauditz",
-  "productName": "CoAuditz",
+  "name": "ledgervouch",
+  "productName": "LedgerVouch",
   "version": "0.1.0",
-  "description": "CoAuditz — Autonomous Financial Forensic Auditor",
+  "description": "LedgerVouch — Autonomous Financial Forensic Auditor",
   "homepage": "https://coauditz.ai",
   "author": {
-    "name": "CoAuditz Team",
+    "name": "LedgerVouch Team",
     "email": "support@coauditz.ai"
   },
   "main": "electron/main.js",
@@ -18,12 +18,12 @@
     "build:desktop": "npm run clean:dist && npm run build:frontend && npm run build:backend:clean && electron-builder --win nsis"
   },
   "build": {
-    "appId": "com.coauditz.desktop",
-    "productName": "CoAuditz",
+    "appId": "com.ledgervouch.desktop",
+    "productName": "LedgerVouch",
     "protocols": [
       {
-        "name": "CoAuditz Protocol",
-        "schemes": ["coauditz", "mash"]
+        "name": "LedgerVouch Protocol",
+        "schemes": ["ledgervouch", "coauditz", "mash"]
       }
     ],
     "electronLanguages": ["en-US", "en"],
@@ -56,7 +56,7 @@
         ]
       }
     ],
-    "artifactName": "CoAuditz-Setup-${version}.${ext}",
+    "artifactName": "LedgerVouch-Setup-${version}.${ext}",
     "publish": {
       "provider": "generic",
       "url": "https://download.mash-ai.workers.dev"
@@ -75,8 +75,8 @@
       "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "CoAuditz",
-      "uninstallDisplayName": "CoAuditz",
+      "shortcutName": "LedgerVouch",
+      "uninstallDisplayName": "LedgerVouch",
       "installerIcon": "build/installerIcon.ico",
       "uninstallerIcon": "build/uninstallerIcon.ico",
       "installerHeader": "build/installerHeader.bmp",

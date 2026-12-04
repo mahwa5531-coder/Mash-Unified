@@ -97,7 +97,7 @@ app.on('second-instance', (_event, commandLine) => {
   });
 
   // Windows passes custom protocol URL in commandLine arguments
-  const deepLink = commandLine.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://'));
+  const deepLink = commandLine.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://') || arg.startsWith('ledgervouch://'));
   if (deepLink) {
     forwardDeepLinkToConnector(deepLink);
   }
@@ -175,7 +175,7 @@ app.whenReady().then(async () => {
       });
     await openOrFocusMainWindow();
 
-    const coldDeepLink = process.argv.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://'));
+    const coldDeepLink = process.argv.find((arg) => arg.startsWith('mash://') || arg.startsWith('coauditz://') || arg.startsWith('ledgervouch://'));
     if (coldDeepLink) {
       supervisorPromise.then((launched) => {
         if (launched) forwardDeepLinkToConnector(coldDeepLink);
@@ -207,8 +207,8 @@ app.whenReady().then(async () => {
     terminateConnector();
     await showFatalRecoveryDialog({
       mode: 'app',
-      message: 'CoAuditz could not start',
-      detail: 'An unexpected startup error prevented CoAuditz from opening. Restarting CoAuditz usually resolves this.',
+      message: 'LedgerVouch could not start',
+      detail: 'An unexpected startup error prevented LedgerVouch from opening. Restarting LedgerVouch usually resolves this.',
     });
   }
 });

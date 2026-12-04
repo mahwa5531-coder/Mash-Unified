@@ -9,14 +9,14 @@ export interface MashBrandIconProps extends React.ImgHTMLAttributes<HTMLImageEle
 }
 
 /**
- * Official CoAuditz Celtic Rosette Knot Brand Icon.
+ * Official LedgerVouch Celtic Rosette Knot Brand Icon.
  * Auto-switches between gradient (light mode) and crisp white (dark mode) via Tailwind dark variant.
  */
 export function MashBrandIcon({
   size = 16,
   variant = 'auto',
   className = '',
-  alt = 'CoAuditz Brand Mark',
+  alt = 'LedgerVouch Brand Mark',
   ...props
 }: MashBrandIconProps) {
   const pixelSize = typeof size === 'number' ? `${size}px` : size;

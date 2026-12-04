@@ -174,7 +174,7 @@ async function createMainWindow() {
     minHeight: DEFAULT_WINDOW_STATE.minHeight,
     frame: false,
     backgroundColor: '#09090b',
-    title: 'CoAuditz',
+    title: 'LedgerVouch',
     icon: runtimeIcon && !runtimeIcon.isEmpty() ? runtimeIcon : runtimeIconPath,
     show: false,
     webPreferences: {
@@ -276,7 +276,7 @@ async function createMainWindow() {
     } else {
       void showFatalRecoveryDialog({
         mode: 'app',
-        message: 'CoAuditz window could not recover',
+        message: 'LedgerVouch window could not recover',
         detail,
       });
     }
@@ -303,22 +303,22 @@ async function createMainWindow() {
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
     log.error(`[Window] Main frame load failed (${errorCode}: ${errorDescription}) at ${validatedURL}`);
-    recoverOrPromptRenderer('The interface failed to load cleanly. Restarting CoAuditz usually resolves this.');
+    recoverOrPromptRenderer('The interface failed to load cleanly. Restarting LedgerVouch usually resolves this.');
   });
 
   mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
     log.error(`[Window] Preload error (${preloadPath}):`, error?.message || error);
     void showFatalRecoveryDialog({
       mode: 'app',
-      message: 'CoAuditz could not start',
-      detail: 'A window initialization component failed to load. Restarting or reinstalling CoAuditz may resolve this.',
+      message: 'LedgerVouch could not start',
+      detail: 'A window initialization component failed to load. Restarting or reinstalling LedgerVouch may resolve this.',
     });
   });
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     if (details?.reason === 'clean-exit') return;
     log.error(`[Window] Renderer process gone (reason=${details?.reason}, exitCode=${details?.exitCode})`);
-    recoverOrPromptRenderer('The workspace display process exited unexpectedly. Restarting CoAuditz usually resolves this.');
+    recoverOrPromptRenderer('The workspace display process exited unexpectedly. Restarting LedgerVouch usually resolves this.');
   });
 
   const isAllowedAppUrl = (rawUrl) => {

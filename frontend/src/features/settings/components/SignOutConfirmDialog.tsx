@@ -30,7 +30,7 @@ export function SignOutConfirmDialog({
             <LogOut size={24} />
           </div>
           <h3 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-            Sign out of CoAuditz?
+            Sign out of LedgerVouch?
           </h3>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5 leading-relaxed">
             Your working papers, local audit files, and session history will remain safely preserved on your machine.

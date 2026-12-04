@@ -96,7 +96,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
       method: 'POST',
     });
     if (res.status === 503) {
-      setAuthError("Unable to reach local CoAuditz connector. Ensure backend is running.");
+      setAuthError("Unable to reach local LedgerVouch connector. Ensure backend is running.");
       return null;
     }
     if (res.ok) {
@@ -161,7 +161,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
       )}
 
       <div className="flex flex-col items-center w-full max-w-[340px] text-center">
-        {/* CoAuditz Brand Logo (auto-switches gradient in light mode / crisp white in dark mode) */}
+        {/* LedgerVouch Brand Logo (auto-switches gradient in light mode / crisp white in dark mode) */}
         <div className="mb-4">
           <MashBrandIcon size={40} />
         </div>
@@ -170,7 +170,7 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
           /* STATE 1: INITIAL SIGN-IN */
           <>
             <h1 className="text-[22px] sm:text-[24px] font-medium text-slate-900 dark:text-white tracking-tight mb-6">
-              Welcome to CoAuditz
+              Welcome to LedgerVouch
             </h1>
 
             <button

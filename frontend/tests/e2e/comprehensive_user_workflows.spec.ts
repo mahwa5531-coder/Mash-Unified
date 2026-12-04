@@ -152,8 +152,8 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await expect(page.getByRole('button', { name: 'Maximize' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
 
-    // Verify Welcome to CoAuditz headline and Google sign-in button are displayed
-    const signInHeadline = page.getByRole('heading', { name: /welcome to coauditz/i });
+    // Verify Welcome to LedgerVouch headline and Google sign-in button are displayed
+    const signInHeadline = page.getByRole('heading', { name: /welcome to ledgervouch/i });
     await expect(signInHeadline).toBeVisible({ timeout: 10000 });
 
     await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
@@ -164,7 +164,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await page.goto('/');
 
     // 1. Verify WindowTitleBar (Desktop window frame)
-    await expect(page.getByRole('img', { name: 'CoAuditz' }).first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('img', { name: 'LedgerVouch' }).first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('button', { name: 'Minimize' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Maximize' })).toBeVisible();
 
