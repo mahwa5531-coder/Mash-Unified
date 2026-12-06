@@ -12,7 +12,7 @@ connector_dir = root_dir / 'connector'
 nexau_dir = root_dir / 'NexAU'
 nexau_pkg_dir = nexau_dir / 'nexau'
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 nexau_archs_dir = nexau_pkg_dir / 'archs'
 # Bundle only non-Python assets from nexau/archs (.j2, .yaml, .sql, .md); Python modules live in PYZ.
@@ -63,7 +63,8 @@ datas = [
 ] + nexau_migrations_datas + nexau_archs_datas
 if (nexau_dir / 'bin').is_dir():
     datas.append((str(nexau_dir / 'bin'), 'nexau/bin'))
-datas += copy_metadata('duckdb') + copy_metadata('polars')
+_pdfium_datas, _pdfium_binaries, _pdfium_hiddenimports = collect_all('pypdfium2')
+datas += copy_metadata('duckdb') + copy_metadata('polars') + _pdfium_datas
 
 hiddenimports = [
     'uvicorn',
@@ -97,19 +98,24 @@ hiddenimports = [
     'bs4',
     'multipart',
     'app.tools',
+    'pypdf',
+    'PIL',
+    *_pdfium_hiddenimports,
     *nexau_hiddenimports,
 ]
 
 a = Analysis(
     ['run_server.py'],
     pathex=[str(connector_dir), str(nexau_dir)],
-    binaries=[],
+    binaries=_pdfium_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        'pymupdf',
+        'fitz',
         'tkinter',
         'matplotlib',
         'scipy',

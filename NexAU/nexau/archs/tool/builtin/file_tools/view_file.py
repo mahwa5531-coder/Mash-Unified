@@ -207,9 +207,11 @@ def view_file(
             }
 
         try:
-            import fitz  # PyMuPDF
-            doc = fitz.open(stream=raw_bytes, filetype="pdf")
-            num_pages = len(doc)
+            import io
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            num_pages = len(reader.pages)
         except Exception as e:
             return {
                 "content": f"Error opening PDF document: {e}",
@@ -239,7 +241,7 @@ def view_file(
         if p_end < p_start:
             p_end = p_start
 
-        meta_title = doc.metadata.get("title") if doc.metadata else None
+        meta_title = getattr(reader.metadata, "title", None) if reader.metadata else None
         title_str = f" - '{meta_title}'" if meta_title else ""
         header_text = (
             f"[PDF Document: {Path(target_path).name}{title_str} ({num_pages} total pages)]\n"
@@ -254,31 +256,41 @@ def view_file(
         content_parts: list[dict[str, Any]] = [{"type": "text", "text": header_text}]
         digital_pages = 0
         scanned_pages = 0
+        pdfium_doc = None
 
-        for p_idx in range(p_start - 1, p_end):
-            p_no = p_idx + 1
-            page = doc[p_idx]
-            page_text = page.get_text("text").strip()
+        try:
+            for p_idx in range(p_start - 1, p_end):
+                p_no = p_idx + 1
+                page_text = (reader.pages[p_idx].extract_text() or "").strip()
 
-            # ponytail: hybrid threshold. >=50 chars indicates native digital text.
-            # <50 chars indicates scanned bitmap, seal/signature, invoice, or diagram.
-            if len(page_text) >= 50:
-                content_parts.append({
-                    "type": "text",
-                    "text": f"--- [Page {p_no}: Digital Text] ---\n{page_text}\n",
-                })
-                digital_pages += 1
-            else:
-                # 200 DPI provides optimal legibility for fine print/stamps while saving 60% payload over 300 DPI
-                pix = page.get_pixmap(dpi=200)
-                img_bytes = pix.tobytes("jpeg", jpg_quality=85)
-                img_b64 = base64.b64encode(img_bytes).decode("utf-8")
-                content_parts.append({
-                    "type": "image",
-                    "image_url": f"data:image/jpeg;base64,{img_b64}",
-                    "detail": "high",
-                })
-                scanned_pages += 1
+                # ponytail: hybrid threshold. >=50 chars indicates native digital text.
+                # <50 chars indicates scanned bitmap, seal/signature, invoice, or diagram.
+                if len(page_text) >= 50:
+                    content_parts.append({
+                        "type": "text",
+                        "text": f"--- [Page {p_no}: Digital Text] ---\n{page_text}\n",
+                    })
+                    digital_pages += 1
+                else:
+                    # 200 DPI provides optimal legibility for fine print/stamps while saving 60% payload over 300 DPI
+                    import pypdfium2 as pdfium
+
+                    if pdfium_doc is None:
+                        pdfium_doc = pdfium.PdfDocument(raw_bytes)
+                    bitmap = pdfium_doc[p_idx].render(scale=200 / 72)
+                    pil_img = bitmap.to_pil().convert("RGB")
+                    buf = io.BytesIO()
+                    pil_img.save(buf, format="JPEG", quality=85)
+                    img_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+                    content_parts.append({
+                        "type": "image",
+                        "image_url": f"data:image/jpeg;base64,{img_b64}",
+                        "detail": "high",
+                    })
+                    scanned_pages += 1
+        finally:
+            if pdfium_doc is not None:
+                pdfium_doc.close()
 
         if digital_pages > 0 and scanned_pages > 0:
             display_desc = f"Read PDF {Path(target_path).name} (hybrid: {digital_pages} digital text pages, {scanned_pages} visual pages)"

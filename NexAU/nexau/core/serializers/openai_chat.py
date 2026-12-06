@@ -62,27 +62,33 @@ def serialize_ump_to_openai_chat_payload(
         def _image_part_to_image_parts(img: ImageBlock) -> list[dict[str, Any]]:
             if img.mime_type == "application/pdf" and img.base64:
                 # OpenAI chat completions API does not accept application/pdf in image_url.
-                # Render PDF pages to JPEG images using fitz so OpenAI/Qwen vision models can see them.
+                # Render PDF pages to JPEG images using pypdfium2 (Apache-2.0/BSD) so vision models can see them.
                 try:
                     import base64 as b64_mod
+                    import io
 
-                    import fitz
+                    import pypdfium2 as pdfium
 
                     raw_bytes = b64_mod.b64decode(img.base64)
-                    doc = fitz.open(stream=raw_bytes, filetype="pdf")
-                    max_p = min(len(doc), 10)  # Bound to avoid payload overflow
-                    rendered: list[dict[str, Any]] = []
-                    for i in range(max_p):
-                        p = doc.load_page(i)
-                        pix = p.get_pixmap(dpi=150)
-                        jpg_b64 = b64_mod.b64encode(pix.tobytes("jpeg")).decode("utf-8")
-                        detail_val = img.detail if img.detail != "auto" else "auto"
-                        rendered.append({
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{jpg_b64}", "detail": detail_val},
-                        })
-                    if rendered:
-                        return rendered
+                    doc = pdfium.PdfDocument(raw_bytes)
+                    try:
+                        max_p = min(len(doc), 10)  # Bound to avoid payload overflow
+                        rendered: list[dict[str, Any]] = []
+                        for i in range(max_p):
+                            bitmap = doc[i].render(scale=150 / 72)
+                            pil_img = bitmap.to_pil().convert("RGB")
+                            buf = io.BytesIO()
+                            pil_img.save(buf, format="JPEG", quality=85)
+                            jpg_b64 = b64_mod.b64encode(buf.getvalue()).decode("utf-8")
+                            detail_val = img.detail if img.detail != "auto" else "auto"
+                            rendered.append({
+                                "type": "image_url",
+                                "image_url": {"url": f"data:image/jpeg;base64,{jpg_b64}", "detail": detail_val},
+                            })
+                        if rendered:
+                            return rendered
+                    finally:
+                        doc.close()
                 except Exception:
                     pass
 

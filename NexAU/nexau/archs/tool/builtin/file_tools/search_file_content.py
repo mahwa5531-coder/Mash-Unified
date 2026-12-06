@@ -443,12 +443,13 @@ def search_file_content(
             if not sandbox.get_file_info(search_path).is_directory:
                 if Path(search_path).suffix.lower() == ".pdf":
                     try:
-                        import fitz
-                        doc = fitz.open(search_path)
+                        from pypdf import PdfReader
+
+                        reader = PdfReader(search_path)
                         pdf_matches = []
                         rx = re.compile(pattern, re.IGNORECASE)
-                        for page_idx in range(len(doc)):
-                            page_text = doc[page_idx].get_text("text")
+                        for page_idx, page in enumerate(reader.pages):
+                            page_text = page.extract_text() or ""
                             for line_idx, line in enumerate(page_text.splitlines(), 1):
                                 if rx.search(line):
                                     pdf_matches.append({
@@ -461,7 +462,7 @@ def search_file_content(
                                         break
                             if len(pdf_matches) >= DEFAULT_TOTAL_MAX_MATCHES:
                                 break
-                        return _format_results(pdf_matches, pattern, dir_path or Path(search_path).name, "PyMuPDF PDF search")
+                        return _format_results(pdf_matches, pattern, dir_path or Path(search_path).name, "PDF search")
                     except Exception:
                         pass
                 error_msg = f"Path is not a directory: {search_path}"

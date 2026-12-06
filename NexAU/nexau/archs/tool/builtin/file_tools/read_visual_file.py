@@ -858,9 +858,10 @@ def read_visual_file(
 
             num_pages = None
             try:
-                import fitz
-                doc = fitz.open(stream=raw_bytes, filetype="pdf")
-                num_pages = len(doc)
+                import io
+                from pypdf import PdfReader
+
+                num_pages = len(PdfReader(io.BytesIO(raw_bytes)).pages)
             except Exception:
                 pass
 
