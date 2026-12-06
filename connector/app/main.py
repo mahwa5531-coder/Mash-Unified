@@ -182,7 +182,7 @@ async def lifespan(app: FastAPI):
             logger.debug("Engine dispose on shutdown failed: %s", e)
 
 
-_PUBLIC_LOCAL_PATHS = frozenset({"/health", "/api/health", "/api/system/health", "/api/auth/callback"})
+_PUBLIC_LOCAL_PATHS = frozenset({"/health", "/api/health", "/api/system/health"})
 
 
 class _IpcTokenMiddleware(BaseHTTPMiddleware):
@@ -190,7 +190,10 @@ class _IpcTokenMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         expected = os.getenv("MASH_IPC_TOKEN", "")
-        if expected and request.method != "OPTIONS" and request.url.path not in _PUBLIC_LOCAL_PATHS:
+        is_public = request.url.path in _PUBLIC_LOCAL_PATHS or (
+            request.method == "GET" and request.url.path == "/api/auth/callback"
+        )
+        if expected and request.method != "OPTIONS" and not is_public:
             provided = request.headers.get("x-mash-token", "")
             if not provided or not hmac.compare_digest(provided, expected):
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
