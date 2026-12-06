@@ -20,9 +20,9 @@ if pythonpath:
             sys.path.insert(0, p)
 
 mash_user_env = (
-    Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Mash" / "python_env"
+    Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "LedgerVouch" / "python_env"
     if sys.platform == "win32"
-    else Path.home() / ".local" / "share" / "mash" / "python_env"
+    else Path.home() / ".local" / "share" / "ledgervouch" / "python_env"
 )
 if mash_user_env.is_dir() and str(mash_user_env) not in sys.path:
     sys.path.append(str(mash_user_env))
