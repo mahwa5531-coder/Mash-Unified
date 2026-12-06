@@ -94,6 +94,8 @@ hiddenimports = [
     'primp',
     'duckdb',
     'polars',
+    'openpyxl',
+    *collect_submodules('openpyxl'),
     'sqlmodel',
     'bs4',
     'multipart',
