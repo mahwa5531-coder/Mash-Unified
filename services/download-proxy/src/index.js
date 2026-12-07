@@ -11,7 +11,7 @@ export default {
     }
 
     const headers = {
-      "User-Agent": "CoAuditz-Desktop-Download-Proxy",
+      "User-Agent": "LedgerVouch-Desktop-Download-Proxy",
       "Authorization": `Bearer ${GITHUB_TOKEN}`,
       "X-GitHub-Api-Version": "2022-11-28",
     };

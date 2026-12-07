@@ -3,10 +3,10 @@
   "productName": "LedgerVouch",
   "version": "0.1.0",
   "description": "LedgerVouch — Autonomous Financial Forensic Auditor",
-  "homepage": "https://coauditz.ai",
+  "homepage": "https://ledgervouch.com",
   "author": {
     "name": "LedgerVouch Team",
-    "email": "support@coauditz.ai"
+    "email": "support@ledgervouch.com"
   },
   "main": "electron/main.js",
   "scripts": {
