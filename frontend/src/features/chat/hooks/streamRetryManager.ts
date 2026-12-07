@@ -137,13 +137,16 @@ export function applyStreamCompletion(messages: Message[], activeTurnId: string 
   return next;
 }
 
-export function finalizeStreamSession(activeSid: string): { updatedMessages: Message[]; nextQueuedMsg: string | null } {
+export function finalizeStreamSession(activeSid: string, isViewed = true): { updatedMessages: Message[]; nextQueuedMsg: string | null } {
   const s = sessionStore.get(activeSid);
   let nextQueuedMsg: string | null = null;
   let updatedMessages: Message[] = [];
   if (s) {
     s.isStreaming = false;
     s.abortController = null;
+    if (!isViewed) {
+      s.hasUnread = true;
+    }
     s.chatMessages = applyStreamCompletion(s.chatMessages, s.activeTurnId, !!s.wasUserAborted, s.turnStartTime);
     updatedMessages = s.chatMessages;
     const wasAborted = s.wasUserAborted;
@@ -159,7 +162,9 @@ export function finalizeStreamSession(activeSid: string): { updatedMessages: Mes
   }
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('mash:turn_completed', { detail: { sessionId: activeSid } }));
   notifyStoreListeners();
-  markSessionViewed(activeSid).catch(() => {});
+  if (isViewed) {
+    markSessionViewed(activeSid).catch(() => {});
+  }
   return { updatedMessages, nextQueuedMsg };
 }
 
@@ -217,7 +222,7 @@ export async function runChatStream(
     isResume: boolean; signal?: AbortSignal; context: Record<string, any>; scheduleFlush: () => void; flushBuffer: () => void;
     onUpdateMessages: (msgs: Message[]) => void; onStreamEnd: () => void; scrollToBottom: () => void;
     onAutoDispatchQueue: (msg: string) => void; onSyncSteeringQueue?: (queue: string[]) => void;
-    onRestorePrompt?: (prompt: string) => void;
+    onRestorePrompt?: (prompt: string) => void; isSessionViewed?: () => boolean;
   }
 ) {
   const ownsActiveTurn = (s?: { activeTurnId: string | null; abortController: AbortController | null }) =>
@@ -280,7 +285,8 @@ export async function runChatStream(
       return;
     }
     options.flushBuffer();
-    const { updatedMessages, nextQueuedMsg } = finalizeStreamSession(activeSid);
+    const isViewed = options.isSessionViewed ? options.isSessionViewed() : true;
+    const { updatedMessages, nextQueuedMsg } = finalizeStreamSession(activeSid, isViewed);
     options.onUpdateMessages(updatedMessages);
     options.onStreamEnd();
     const cur = sessionStore.get(activeSid);

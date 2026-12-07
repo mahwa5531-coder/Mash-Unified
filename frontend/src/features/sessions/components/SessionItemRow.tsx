@@ -3,7 +3,7 @@
 // One session row in the sidebar list: title (or rename input), streaming
 // spinner / unread dot / relative time, hover vertical 3-dots button.
 import React, { MouseEvent as ReactMouseEvent } from 'react';
-import { MoreVertical } from 'lucide-react';
+import { Loader2, MoreVertical } from 'lucide-react';
 import { sessionStore, isSessionStreaming } from '@/features/chat';
 import { formatRelativeTime } from '@/utils/formatting';
 import { generateCleanSessionTitle } from '@/utils/sessionTitle';
@@ -87,16 +87,23 @@ export const SessionItemRow = React.memo(function SessionItemRow({
           {/* Default Status Slot: Streaming spinner / Unread badge / Relative Time */}
           <div className="flex items-center justify-end w-full group-hover/item:opacity-0 transition-opacity duration-150">
             {isStreaming ? (
-              <span 
-                className="w-3 h-3 rounded-full border-[1.5px] border-sky-400/30 border-t-sky-400 animate-spin shrink-0" 
-                title="Running in background..." 
-              />
-            ) : showUnread ? (
-              <div 
-                className="w-4 h-4 rounded-full bg-blue-100 dark:bg-[#182433] flex items-center justify-center shrink-0 select-none" 
-                title="Completed - unread activity" 
+              <span
+                className="inline-flex items-center justify-center shrink-0"
+                title="Working..."
+                aria-label="Session is working"
               >
-                <span className="w-[6.5px] h-[6.5px] rounded-full bg-[#2f81f7] shrink-0" />
+                <Loader2
+                  size={13.5}
+                  strokeWidth={2.25}
+                  className="text-sky-600 dark:text-sky-400 animate-spin"
+                />
+              </span>
+            ) : showUnread ? (
+              <div
+                className="w-4 h-4 rounded-full bg-blue-100 dark:bg-[#182433] flex items-center justify-center shrink-0 select-none"
+                title="Completed — unread activity"
+              >
+                <span className="w-[7px] h-[7px] rounded-full bg-[#2f81f7] shadow-[0_0_6px_rgba(47,129,247,0.55)] shrink-0" />
               </div>
             ) : (
               <span className={`text-[11px] font-mono shrink-0 tabular-nums ${isSelected ? 'text-zinc-700 dark:text-zinc-400' : 'text-zinc-400 dark:text-zinc-500'}`}>

@@ -266,7 +266,7 @@ async def generate_chat_sse_stream(
                         now = datetime.now(UTC)
                         cur.updated_at = now
                         ctx = dict(cur.context or {})
-                        ctx["updated_at"] = ctx["last_user_view_time"] = now.isoformat()
+                        ctx["updated_at"] = now.isoformat()
                         cur.context = ctx
                         await eng.update(cur)
                 await asyncio.shield(_sync())
