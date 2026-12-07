@@ -20,6 +20,7 @@ declare global {
       onBackendStatus?: (callback: (data: BackendStatusPayload) => void) => () => void;
       onUpdateDownloading: (callback: (data: { progress: number }) => void) => () => void;
       onUpdateReady: (callback: (data: { version: string }) => void) => () => void;
+      onPaymentSuccess?: (callback: (data: { plan?: string; paymentId?: string }) => void) => () => void;
     };
     __MASH_DESKTOP__?: {
       apiUrl: string;

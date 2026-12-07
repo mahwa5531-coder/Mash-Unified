@@ -55,9 +55,13 @@ export interface SiteUrls {
 
 const DEFAULT_WEBSITE_URL = 'https://mahwa5531-coder.github.io/mash-website';
 
+function withDesktopSource(url: string): string {
+  return url.includes('?') ? `${url}&source=desktop` : `${url}?source=desktop`;
+}
+
 let cachedSiteUrls: SiteUrls = {
   websiteUrl: DEFAULT_WEBSITE_URL,
-  pricingUrl: `${DEFAULT_WEBSITE_URL}/pricing`,
+  pricingUrl: withDesktopSource(`${DEFAULT_WEBSITE_URL}/pricing`),
 };
 let siteUrlsLoaded = false;
 
@@ -71,7 +75,7 @@ export async function getSiteUrls(): Promise<SiteUrls> {
   if (cfg) {
     const base = (cfg.website_url || DEFAULT_WEBSITE_URL).replace(/\/+$/, '');
     const pricing = (cfg.pricing_url || `${base}/pricing`).replace(/\/+$/, '');
-    cachedSiteUrls = { websiteUrl: base, pricingUrl: pricing };
+    cachedSiteUrls = { websiteUrl: base, pricingUrl: withDesktopSource(pricing) };
     siteUrlsLoaded = true;
   }
   return cachedSiteUrls;
