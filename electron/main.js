@@ -58,21 +58,6 @@ function notifyMainWindow(channel, payload) {
   }
 }
 
-function handleDeepLink(rawUrl) {
-  if (!rawUrl || !rawUrl.startsWith('ledgervouch://')) return;
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.hostname === 'payment' || parsed.pathname.startsWith('/payment')) {
-      notifyMainWindow('mash-payment-success', {
-        plan: parsed.searchParams.get('plan') || 'pro',
-        paymentId: parsed.searchParams.get('payment_id') || '',
-      });
-      return;
-    }
-  } catch (_) {}
-  forwardDeepLinkToConnector(rawUrl);
-}
-
 function beginShutdown() {
   if (isAppQuitting) return;
   isAppQuitting = true;
@@ -114,7 +99,7 @@ app.on('second-instance', (_event, commandLine) => {
   // Windows passes custom protocol URL in commandLine arguments
   const deepLink = commandLine.find((arg) => arg.startsWith('ledgervouch://'));
   if (deepLink) {
-    handleDeepLink(deepLink);
+    forwardDeepLinkToConnector(deepLink);
   }
 });
 
@@ -193,7 +178,7 @@ app.whenReady().then(async () => {
     const coldDeepLink = process.argv.find((arg) => arg.startsWith('ledgervouch://'));
     if (coldDeepLink) {
       supervisorPromise.then((launched) => {
-        if (launched) handleDeepLink(coldDeepLink);
+        if (launched) forwardDeepLinkToConnector(coldDeepLink);
       });
     }
 
