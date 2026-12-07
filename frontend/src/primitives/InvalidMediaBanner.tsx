@@ -40,7 +40,7 @@ export function InvalidMediaBanner({
       aria-live="polite"
       className={cn(
         "w-full rounded-2xl px-4 py-3 sm:px-4.5 sm:py-3.5 select-text font-sans text-left transition-all",
-        "bg-[#1c1c1f] dark:bg-[#1a1a1c] border border-zinc-300/80 dark:border-white/[0.08] shadow-lg",
+        "bg-white dark:bg-[#1a1a1c] border border-zinc-200 dark:border-white/[0.08] shadow-lg",
         className
       )}
     >
@@ -62,7 +62,7 @@ export function InvalidMediaBanner({
             <circle cx="8" cy="11.25" r="0.75" fill="currentColor" />
           </svg>
 
-          <span className="text-[13.5px] font-medium text-zinc-100 dark:text-[#ececed] tracking-tight truncate">
+          <span className="text-[13.5px] font-medium text-zinc-900 dark:text-[#ececed] tracking-tight truncate">
             {title}
           </span>
         </div>
@@ -70,7 +70,7 @@ export function InvalidMediaBanner({
         <button
           type="button"
           onClick={handleDismiss}
-          className="text-zinc-400 hover:text-zinc-200 transition-colors p-0.5 cursor-pointer select-none rounded focus:outline-none"
+          className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors p-0.5 cursor-pointer select-none rounded focus:outline-none"
           title="Dismiss"
           aria-label="Dismiss banner"
         >
@@ -79,7 +79,7 @@ export function InvalidMediaBanner({
       </div>
 
       {/* Description row */}
-      <p className="text-[13px] text-zinc-400 dark:text-[#9e9ea4] leading-relaxed mt-1">
+      <p className="text-[13px] text-zinc-600 dark:text-[#9e9ea4] leading-relaxed mt-1">
         {description}
       </p>
     </div>

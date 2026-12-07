@@ -56,18 +56,18 @@ function DeleteConfirmBaseDialog({
       }}
     >
       <div
-        className="w-full max-w-[440px] rounded-2xl p-6 bg-[#18181b] dark:bg-[#18181b] border border-zinc-800 dark:border-white/[0.08] shadow-2xl text-left select-none animate-in zoom-in-95 duration-100 font-sans"
+        className="w-full max-w-[440px] rounded-2xl p-6 bg-white dark:bg-[#18181b] border border-zinc-200 dark:border-white/[0.08] shadow-2xl text-left select-none animate-in zoom-in-95 duration-100 font-sans"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header: Title and Close [X] */}
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-[15px] font-semibold text-zinc-100">
+          <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
             {title}
           </h2>
           <button
             type="button"
             onClick={onCancel}
-            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1 -mr-1 -mt-1 rounded-md cursor-pointer"
+            className="text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-300 transition-colors p-1 -mr-1 -mt-1 rounded-md cursor-pointer"
             aria-label="Close"
           >
             <X size={15} />
@@ -75,7 +75,7 @@ function DeleteConfirmBaseDialog({
         </div>
 
         {/* Body Text */}
-        <div className="text-[13px] text-zinc-400 dark:text-zinc-400 leading-relaxed mb-6 space-y-2.5">
+        <div className="text-[13px] text-zinc-600 dark:text-zinc-400 leading-relaxed mb-6 space-y-2.5">
           {children}
         </div>
 
@@ -84,7 +84,7 @@ function DeleteConfirmBaseDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-300 bg-[#27272a] hover:bg-[#323236] active:bg-[#3a3a3f] transition-colors cursor-pointer"
+            className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-300 bg-zinc-100 hover:bg-zinc-200 active:bg-zinc-300 dark:bg-[#27272a] dark:hover:bg-[#323236] dark:active:bg-[#3a3a3f] transition-colors cursor-pointer"
           >
             Cancel
           </button>

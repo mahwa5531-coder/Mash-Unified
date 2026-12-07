@@ -72,7 +72,7 @@ export function QuotaBanner({
       aria-live="polite"
       className={cn(
         "w-full rounded-2xl p-4 sm:p-4.5 select-text font-sans text-left transition-all",
-        "bg-[#1c1c1f] dark:bg-[#1a1a1c] border border-zinc-300/80 dark:border-white/[0.08] shadow-lg",
+        "bg-white dark:bg-[#1a1a1c] border border-zinc-200 dark:border-white/[0.08] shadow-lg",
         className
       )}
     >
@@ -86,13 +86,13 @@ export function QuotaBanner({
             viewBox="0 0 16 16" 
             fill="none" 
             xmlns="http://www.w3.org/2000/svg"
-            className="text-amber-400 shrink-0 select-none"
+            className="text-amber-600 dark:text-amber-400 shrink-0 select-none"
           >
             <rect x="2" y="3" width="12" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
             <path d="M5 7h6M5 9h3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
           </svg>
 
-          <span className="text-[13.5px] font-medium text-zinc-100 tracking-tight truncate">
+          <span className="text-[13.5px] font-medium text-zinc-900 dark:text-zinc-100 tracking-tight truncate">
             {title}
           </span>
         </div>
@@ -100,7 +100,7 @@ export function QuotaBanner({
         <button
           type="button"
           onClick={handleDismiss}
-          className="text-zinc-400 hover:text-zinc-200 transition-colors p-0.5 cursor-pointer select-none rounded"
+          className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors p-0.5 cursor-pointer select-none rounded"
           title="Dismiss"
           aria-label="Dismiss banner"
         >
@@ -109,7 +109,7 @@ export function QuotaBanner({
       </div>
 
       {/* Description text with dynamic renewal date/time */}
-      <p suppressHydrationWarning className="text-[13px] text-zinc-400 dark:text-[#a1a1aa] leading-relaxed mt-1.5 mb-3.5">
+      <p suppressHydrationWarning className="text-[13px] text-zinc-600 dark:text-[#a1a1aa] leading-relaxed mt-1.5 mb-3.5">
         {bodyText}
       </p>
 
@@ -118,7 +118,7 @@ export function QuotaBanner({
         <button
           type="button"
           onClick={onSeePlans}
-          className="px-4 py-1.5 rounded-lg text-xs font-medium text-white bg-white/10 hover:bg-white/15 active:bg-white/20 border border-white/10 transition-colors cursor-pointer shadow-xs"
+          className="px-4 py-1.5 rounded-lg text-xs font-medium text-zinc-900 dark:text-white bg-zinc-100 hover:bg-zinc-200 active:bg-zinc-300 dark:bg-white/10 dark:hover:bg-white/15 dark:active:bg-white/20 border border-zinc-200 dark:border-white/10 transition-colors cursor-pointer shadow-xs"
         >
           See Plans
         </button>
