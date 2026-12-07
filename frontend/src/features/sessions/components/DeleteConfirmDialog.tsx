@@ -126,7 +126,7 @@ export function DeleteSessionConfirmDialog({
       onCancel={onCancel}
     >
       <p>
-        Are you sure you want to delete {sessionTitle ? <span className="font-medium text-zinc-200">&quot;{sessionTitle}&quot;</span> : "this conversation"}? This action cannot be undone.
+        Are you sure you want to delete {sessionTitle ? <span className="font-medium text-zinc-900 dark:text-zinc-200">&quot;{sessionTitle}&quot;</span> : "this conversation"}? This action cannot be undone.
       </p>
     </DeleteConfirmBaseDialog>
   );
@@ -159,23 +159,23 @@ export function DeleteProjectConfirmDialog({
       onCancel={onCancel}
     >
       <p>
-        Are you sure you want to delete the workspace <span className="font-semibold text-zinc-100">{projectName}</span>?
+        Are you sure you want to delete the workspace <span className="font-semibold text-zinc-900 dark:text-zinc-100">{projectName}</span>?
       </p>
       {projectPath && (
-        <p className="text-xs font-mono text-zinc-400 dark:text-zinc-500 bg-black/20 dark:bg-black/30 px-2.5 py-1.5 rounded-lg border border-zinc-800 break-all select-all">
+        <p className="text-xs font-mono text-zinc-600 dark:text-zinc-500 bg-zinc-100 dark:bg-black/30 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 break-all select-all">
           {projectPath}
         </p>
       )}
       {sessionCount > 0 ? (
         <p>
-          This will permanently remove <span className="font-semibold text-zinc-100">{sessionCount} conversation{sessionCount === 1 ? '' : 's'}</span> and workspace metadata.
+          This will permanently remove <span className="font-semibold text-zinc-900 dark:text-zinc-100">{sessionCount} conversation{sessionCount === 1 ? '' : 's'}</span> and workspace metadata.
         </p>
       ) : (
         <p>
           This workspace has no active conversations.
         </p>
       )}
-      <p className="text-[11.5px] text-emerald-400/90 dark:text-emerald-400/80">
+      <p className="text-[11.5px] text-emerald-700 dark:text-emerald-400/80">
         Local code and document files in this folder will remain untouched on disk.
       </p>
     </DeleteConfirmBaseDialog>
