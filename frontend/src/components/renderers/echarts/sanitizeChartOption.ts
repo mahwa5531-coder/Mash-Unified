@@ -146,9 +146,14 @@ export function sanitizeChartOption(
   };
 
   if (clean.legend && typeof clean.legend === 'object' && !Array.isArray(clean.legend)) {
-    safeOption.legend = { type: 'scroll', ...clean.legend };
+    safeOption.legend = { type: 'scroll', bottom: 4, ...clean.legend };
   } else if (seriesArr.length > 1 && clean.legend !== false && primaryType !== 'sankey' && primaryType !== 'treemap') {
-    safeOption.legend = { type: 'scroll' };
+    safeOption.legend = { type: 'scroll', bottom: 4 };
+  }
+
+  // Strip LLM-guessed pixel grid margins so ECharts 6 outerBounds auto-fits axes, title, and bottom legend cleanly
+  if (isCartesian && !clean.calendar) {
+    delete safeOption.grid;
   }
 
   safeOption.series = seriesArr.map((s: any) => {
