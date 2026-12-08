@@ -263,22 +263,43 @@ export function sanitizeChartOption(
     return next;
   });
 
-  // Responsive compaction for narrow Right Sidebar (~310px)
+  // Responsive compaction for narrow Right Sidebar (< 420px canvas width)
   const mediaRules: any[] = [];
   if (primaryType === 'sankey') {
     mediaRules.push({
       query: { maxWidth: 420 },
       option: {
-        series: [{ right: '34%', nodeWidth: 12, label: { width: 82, overflow: 'truncate', fontSize: 10 } }],
+        series: [{
+          orient: 'vertical',
+          left: 10,
+          right: 10,
+          top: 22,
+          bottom: 22,
+          nodeWidth: 14,
+          nodeGap: 10,
+          label: { position: 'top', fontSize: 9.5, width: 88, overflow: 'truncate' },
+        }],
+      },
+    });
+  } else if (primaryType === 'pie') {
+    mediaRules.push({
+      query: { maxWidth: 420 },
+      option: {
+        legend: { orient: 'horizontal', bottom: 2, left: 'center', itemGap: 10, textStyle: { fontSize: 10 } },
+        series: [{ center: ['50%', '43%'], radius: ['38%', '64%'], label: { fontSize: 10 } }],
       },
     });
   } else if (isCartesian && !clean.calendar) {
     mediaRules.push({
       query: { maxWidth: 420 },
       option: {
+        legend: { itemGap: 10, textStyle: { fontSize: 10 } },
+        xAxis: Array.isArray(safeOption.xAxis)
+          ? safeOption.xAxis.map(() => ({ axisLabel: { fontSize: 10, hideOverlap: true }, nameTextStyle: { fontSize: 10 } }))
+          : { axisLabel: { fontSize: 10, hideOverlap: true }, nameTextStyle: { fontSize: 10 } },
         yAxis: Array.isArray(safeOption.yAxis)
-          ? safeOption.yAxis.map(() => ({ splitNumber: 4 }))
-          : { splitNumber: 4 },
+          ? safeOption.yAxis.map(() => ({ splitNumber: 4, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } }))
+          : { splitNumber: 4, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } },
       },
     });
   }

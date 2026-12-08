@@ -113,7 +113,27 @@ assert.equal(radarRes.ok, false, 'Must reject unregistered series types instead 
 assert.ok(SUPPORTED_SERIES_TYPES.has('bar') && !SUPPORTED_SERIES_TYPES.has('radar'));
 console.log('✓ Test 4: Invalid & unregistered series payloads fail gracefully to fallback');
 
-// 5. Modularity, Zero-Duplication & Built-in Usage Contracts
+// 5. Responsive Right Sidebar Media Rules & Proportional Height Auto-Fit
+const sankeySpec = JSON.stringify({
+  title: { text: 'Fund Trail' },
+  series: [{ type: 'sankey', data: [{ name: 'A' }, { name: 'B' }], links: [{ source: 'A', target: 'B', value: 10 }] }],
+});
+const pieSpec = JSON.stringify({
+  title: { text: 'OpEx Mix' },
+  legend: { orient: 'vertical', left: 'left' },
+  series: [{ type: 'pie', data: [{ name: 'Payroll', value: 60 }, { name: 'Infra', value: 40 }] }],
+});
+const sankeyRes = sanitizeChartOption(sankeySpec, { decal: false, isDark: true, interactiveZoom: false });
+const pieRes = sanitizeChartOption(pieSpec, { decal: false, isDark: true, interactiveZoom: false });
+assert.equal(sankeyRes.ok, true);
+assert.equal(pieRes.ok, true);
+if (sankeyRes.ok && pieRes.ok) {
+  assert.equal(sankeyRes.option.media[0].option.series[0].orient, 'vertical', 'Narrow Sankey must switch to vertical flow');
+  assert.equal(pieRes.option.media[0].option.legend.orient, 'horizontal', 'Narrow Pie must place legend horizontally below donut');
+}
+console.log('✓ Test 5: Narrow Right Sidebar media rules (vertical Sankey & horizontal Pie legend) verified');
+
+// 6. Modularity, Zero-Duplication & Built-in Usage Contracts
 const agentMdSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/markdown/AgentMarkdown.tsx'), 'utf8');
 const pluginsSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/markdown/streamdownPlugins.tsx'), 'utf8');
 const rendererSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/renderers/echarts/EChartsRenderer.tsx'), 'utf8');
@@ -122,8 +142,10 @@ const promptSrc = fs.readFileSync(path.resolve(__dirname, '../../connector/app/p
 
 assert.ok(!agentMdSrc.includes('EChartsRenderer'), 'AgentMarkdown must stay decoupled from EChartsRenderer');
 assert.ok(agentMdSrc.includes("from './streamdownPlugins'"), 'AgentMarkdown must import extracted streamdownPlugins');
+assert.ok(agentMdSrc.includes('@md:p-6'), 'AgentMarkdown must use tighter container padding inside narrow sidebars');
 assert.ok(pluginsSrc.includes("language: 'echarts'"), 'streamdownPlugins must register echarts renderer');
 assert.ok(rendererSrc.includes('getDataURL'), 'EChartsRenderer must export PNG via ECharts getDataURL');
+assert.ok(rendererSrc.includes('computeResponsiveHeight'), 'EChartsRenderer must compute width-proportional height');
 assert.ok(!rendererSrc.includes('ToolboxComponent'), 'DOM header replaces Canvas ToolboxComponent');
 assert.ok(rendererSrc.includes("isDark ? 'dark' : 'default'"), 'EChartsRenderer must use built-in ECharts themes');
 assert.ok(!rendererSrc.includes('useDirtyRect'), 'Must not enable useDirtyRect (prevents axis tick ghosting)');
@@ -131,7 +153,8 @@ assert.ok(!rendererSrc.includes('LegacyGridContainLabel'), 'Must rely on ECharts
 assert.ok(!rendererSrc.includes('@/features/'), 'Pure renderer must not import features/ (ARCHITECTURE.md rule 3)');
 assert.ok(!fs.existsSync(path.resolve(__dirname, '../src/features/viewer/components/renderers/EChartsViewerCard.tsx')), 'Redundant EChartsViewerCard wrapper must be deleted');
 assert.ok(safeViewerSrc.includes('EChartsRenderer'), 'SafeFileViewer must mount EChartsRenderer directly');
+assert.ok(safeViewerSrc.includes('@container'), 'SafeFileViewer markdown container must enable @container queries');
 assert.ok(promptSrc.includes('```echarts'), 'statutory_auditor.j2 must document echarts rendering contract');
-console.log('✓ Test 5: Zero-duplication, layer boundary, built-in ECharts 6 & prompt contracts verified');
+console.log('✓ Test 6: Zero-duplication, container-query sidebar fit & built-in ECharts 6 contracts verified');
 
 console.log('\n>>> ALL ECHARTS RESILIENCE & MODULARITY TESTS PASSED <<<');

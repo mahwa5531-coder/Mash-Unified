@@ -39,16 +39,38 @@ function getECharts(): Promise<typeof EChartsCoreType> {
   return echartsPromise;
 }
 
+export function computeResponsiveHeight(
+  widthPx: number,
+  baseHeight: number,
+  seriesType: string,
+  isViewer: boolean
+): number {
+  if (widthPx <= 0) return isViewer ? Math.min(baseHeight, 360) : baseHeight;
+  if (widthPx < 440) {
+    if (seriesType === 'sankey') return Math.round(Math.max(250, Math.min(340, widthPx * 0.96)));
+    if (baseHeight <= 260) return Math.round(Math.max(195, Math.min(baseHeight, widthPx * 0.72)));
+    return Math.round(Math.max(215, Math.min(baseHeight, widthPx * 0.76)));
+  }
+  if (isViewer) {
+    return Math.round(Math.min(500, Math.max(baseHeight, widthPx * 0.56)));
+  }
+  return baseHeight;
+}
+
 function EChartsSurface({
   option,
-  height,
+  baseHeight,
+  fixedHeight,
+  isViewer = false,
   isDark,
   alwaysVisible,
   onError,
   onInstance,
 }: {
   option: Record<string, any>;
-  height: number | string;
+  baseHeight: number;
+  fixedHeight?: string;
+  isViewer?: boolean;
   isDark: boolean;
   alwaysVisible: boolean;
   onError: (msg: string | null) => void;
@@ -59,6 +81,11 @@ function EChartsSurface({
   const appliedThemeRef = useRef<string | null>(null);
   const appliedSeriesTypeRef = useRef<string | null>(null);
   const [inView, setInView] = useState(alwaysVisible);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(0);
+
+  const baseOpt = option.baseOption || option;
+  const seriesType = String((Array.isArray(baseOpt.series) ? baseOpt.series[0]?.type : baseOpt.series?.type) || '').toLowerCase();
+  const resolvedHeight: number | string = fixedHeight ?? computeResponsiveHeight(measuredWidth, baseHeight, seriesType, isViewer);
 
   useEffect(() => {
     if (alwaysVisible) {
@@ -90,16 +117,18 @@ function EChartsSurface({
     let ro: ResizeObserver | null = null;
     let rafId: number | null = null;
 
+    if (!fixedHeight && el.clientWidth > 0) {
+      setMeasuredWidth((prev) => (prev === el.clientWidth ? prev : el.clientWidth));
+    }
+
     getECharts()
       .then((echarts) => {
         if (cancelled || !containerRef.current) return;
         const target = containerRef.current;
         const themeName = isDark ? 'dark' : 'default';
-        const baseOpt = option.baseOption || option;
-        const nextType = String((Array.isArray(baseOpt.series) ? baseOpt.series[0]?.type : baseOpt.series?.type) || '');
 
         let instance = chartRef.current;
-        if (instance && !instance.isDisposed() && appliedSeriesTypeRef.current && appliedSeriesTypeRef.current !== nextType) {
+        if (instance && !instance.isDisposed() && appliedSeriesTypeRef.current && appliedSeriesTypeRef.current !== seriesType) {
           instance.dispose();
           instance = null;
           chartRef.current = null;
@@ -114,7 +143,7 @@ function EChartsSurface({
           appliedThemeRef.current = themeName;
         }
 
-        appliedSeriesTypeRef.current = nextType;
+        appliedSeriesTypeRef.current = seriesType;
         instance.setOption(option, { notMerge: true });
         onInstance?.(instance);
         onError(null);
@@ -126,7 +155,11 @@ function EChartsSurface({
             const rect = entries[0]?.contentRect;
             const w = Math.round(rect ? rect.width : target.clientWidth);
             const h = Math.round(rect ? rect.height : target.clientHeight);
-            if (w <= 0 || h <= 0 || (w === lastW && h === lastH)) return;
+            if (w <= 0) return;
+            if (!fixedHeight && w !== lastW) {
+              setMeasuredWidth(w);
+            }
+            if (h <= 0 || (w === lastW && h === lastH)) return;
             lastW = w;
             lastH = h;
             if (rafId !== null) cancelAnimationFrame(rafId);
@@ -146,7 +179,14 @@ function EChartsSurface({
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [inView, option, isDark, onError, onInstance]);
+  }, [inView, option, isDark, onError, onInstance, fixedHeight, seriesType]);
+
+  // Resize canvas smoothly when responsive container height adjusts
+  useEffect(() => {
+    if (chartRef.current && !chartRef.current.isDisposed()) {
+      chartRef.current.resize();
+    }
+  }, [resolvedHeight]);
 
   useEffect(() => {
     return () => {
@@ -156,7 +196,7 @@ function EChartsSurface({
     };
   }, [onInstance]);
 
-  return <div ref={containerRef} className="w-full" style={{ height }} />;
+  return <div ref={containerRef} className="w-full" style={{ height: resolvedHeight }} />;
 }
 
 export interface EChartsRendererProps {
@@ -244,8 +284,8 @@ export const EChartsRenderer = memo(function EChartsRenderer({
     <>
       <div
         className={cn(
-          "rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#111113] overflow-hidden",
-          isViewer ? "h-full flex flex-col" : "my-3 shadow-xs",
+          "rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#111113] overflow-hidden shadow-xs",
+          !isViewer && "my-3",
           className
         )}
       >
@@ -278,23 +318,22 @@ export const EChartsRenderer = memo(function EChartsRenderer({
             >
               <Download size={13} />
             </button>
-            {!isViewer && (
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                title="Expand Chart"
-                className="p-1 rounded hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <Maximize2 size={13} />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              title="Expand Chart"
+              className="p-1 rounded hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <Maximize2 size={13} />
+            </button>
           </div>
         </div>
 
-        <div className={cn("px-2 py-2", isViewer && "flex-1 min-h-0")}>
+        <div className="px-2 py-2">
           <EChartsSurface
             option={parsed.option}
-            height={isViewer ? '100%' : parsed.heightPx}
+            baseHeight={parsed.heightPx}
+            isViewer={isViewer}
             isDark={isDark}
             alwaysVisible={isViewer}
             onError={setRenderError}
@@ -353,7 +392,8 @@ export const EChartsRenderer = memo(function EChartsRenderer({
             <div className="p-4">
               <EChartsSurface
                 option={modalParsed.option}
-                height="68vh"
+                baseHeight={modalParsed.heightPx}
+                fixedHeight="68vh"
                 isDark={isDark}
                 alwaysVisible={true}
                 onError={setRenderError}
