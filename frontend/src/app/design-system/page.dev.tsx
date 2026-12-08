@@ -23,7 +23,6 @@ import {
 const Unit14AllToolMatrix = dynamic(() => import('./units').then(m => m.Unit14AllToolMatrix), { ssr: false });
 const Unit15Tables = dynamic(() => import('./units').then(m => m.Unit15Tables), { ssr: false });
 const Unit16MermaidDiagrams = dynamic(() => import('./units').then(m => m.Unit16MermaidDiagrams), { ssr: false });
-const Unit16BECharts = dynamic(() => import('./units').then(m => m.Unit16BECharts), { ssr: false });
 const Unit17CodeBlocks = dynamic(() => import('./units').then(m => m.Unit17CodeBlocks), { ssr: false });
 const Unit19Typography = dynamic(() => import('./units').then(m => m.Unit19Typography), { ssr: false });
 const Unit20FileViewerStates = dynamic(() => import('./units').then(m => m.Unit20FileViewerStates), { ssr: false });
@@ -147,9 +146,6 @@ export default function DesignSystemPreviewPage() {
 
         {/* UNIT 16: Mermaid Interactive Diagrams (Inline Naked + Lightbox Modal) */}
         <Unit16MermaidDiagrams />
-
-        {/* UNIT 16B: Apache ECharts Interactive Financial Charts */}
-        <Unit16BECharts />
 
         {/* UNIT 17: Syntax-Highlighted Code Blocks */}
         <Unit17CodeBlocks />

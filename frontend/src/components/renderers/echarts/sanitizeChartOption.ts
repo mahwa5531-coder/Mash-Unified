@@ -1,93 +1,54 @@
 export interface SanitizeChartOptions {
   decal: boolean;
+  isDark: boolean;
   interactiveZoom: boolean;
   variant?: 'inline' | 'viewer';
 }
 
 export type SanitizedChartResult =
-  | { ok: true; option: Record<string, any>; title: string; subtitle: string | null; heightPx: number }
+  | { ok: true; option: Record<string, any>; title: string; heightPx: number }
   | { ok: false; error: string };
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const JS_CALLBACK_RE = /^\s*(?:function\s*\(|\(?[\w\s,]*\)?\s*=>)/;
 
 /**
- * Strips fences, JS variable assignments (`option =`), line comments, and trailing commas
- * that LLMs occasionally emit around ECharts JSON configs.
+ * Strips accidental fences, JS variable wrappers (`option =`), line comments, and trailing commas.
  */
 export function normalizeChartJsonInput(raw: string): string {
   let s = (raw || '').trim();
   s = s.replace(/^```(?:echarts|json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   s = s.replace(/^(?:const|let|var)?\s*option\s*=\s*/i, '').replace(/;\s*$/, '').trim();
-  // Strip JS line comments only outside quoted strings
   s = s.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, (m) => (m.startsWith('"') ? m : ''));
-  // Strip trailing commas before } or ]
   s = s.replace(/,\s*([}\]])/g, '$1');
   return s.trim();
 }
 
-function stripHtmlTags(value: string): string {
-  return value.replace(/<[^>]*>/g, '').replace(/javascript:/gi, '');
-}
-
 function deepSanitizeValue(val: unknown): unknown {
-  if (typeof val === 'string') {
-    if (JS_CALLBACK_RE.test(val)) return undefined;
-    return val;
-  }
-  if (Array.isArray(val)) {
-    return val.map(deepSanitizeValue).filter((v) => v !== undefined);
-  }
+  if (typeof val === 'string') return JS_CALLBACK_RE.test(val) ? undefined : val;
+  if (Array.isArray(val)) return val.map(deepSanitizeValue).filter((v) => v !== undefined);
   if (val && typeof val === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
       if (UNSAFE_KEYS.has(k)) continue;
       const cleanVal = deepSanitizeValue(v);
-      if (cleanVal !== undefined) {
-        out[k] = cleanVal;
-      }
+      if (cleanVal !== undefined) out[k] = cleanVal;
     }
     return out;
   }
   return val;
 }
 
-function sanitizeTooltip(tooltip: any, defaultTrigger: 'axis' | 'item'): Record<string, any> {
-  const base = tooltip && typeof tooltip === 'object' && !Array.isArray(tooltip) ? { ...tooltip } : {};
-  if (typeof base.formatter === 'string') {
-    base.formatter = stripHtmlTags(base.formatter);
-  } else if (base.formatter && typeof base.formatter !== 'string') {
-    delete base.formatter;
-  }
-  return {
-    trigger: defaultTrigger,
-    ...base,
-    confine: true,
-    // Enforce richText mode per Apache ECharts security guidelines to prevent innerHTML XSS
-    renderMode: 'richText',
-  };
-}
-
-function inferChartHeight(option: Record<string, any>, variant: 'inline' | 'viewer'): number {
-  if (variant === 'viewer') return 460;
-  const seriesArr = Array.isArray(option.series) ? option.series : option.series ? [option.series] : [];
-  const primaryType = String(seriesArr[0]?.type || '').toLowerCase();
-  if (primaryType === 'gauge' || option.calendar) return 250;
-  if (primaryType === 'treemap' || primaryType === 'sankey') return 360;
-  return 310;
-}
-
 /**
- * Pure JSON parser, XSS sanitizer, and responsive layout normalizer for ECharts options.
+ * Parses and sanitizes LLM ECharts JSON while wiring built-in ECharts features
+ * (`toolbox.saveAsImage`, `aria.decal`, `grid.containLabel`, and XSS-safe `richText` tooltips).
  */
 export function sanitizeChartOption(
   rawSpec: string,
-  { decal, interactiveZoom, variant = 'inline' }: SanitizeChartOptions
+  { decal, isDark, interactiveZoom, variant = 'inline' }: SanitizeChartOptions
 ): SanitizedChartResult {
   const normalized = normalizeChartJsonInput(rawSpec);
-  if (!normalized) {
-    return { ok: false, error: 'Empty chart specification' };
-  }
+  if (!normalized) return { ok: false, error: 'Empty chart specification' };
 
   let parsed: unknown;
   try {
@@ -108,34 +69,60 @@ export function sanitizeChartOption(
 
   const primaryType = String(seriesArr[0]?.type || '').toLowerCase();
   const isCartesian = Boolean(clean.xAxis || clean.yAxis) || ['bar', 'line', 'scatter', 'boxplot', 'heatmap'].includes(primaryType);
-  const needsAxisTooltip = ['bar', 'line', 'boxplot'].includes(primaryType) && !clean.calendar;
-
-  // Extract title/subtitle for external card header so canvas stays clean without duplicate headings
   const rawTitle = Array.isArray(clean.title) ? clean.title[0] : clean.title;
   const chartTitle = typeof rawTitle?.text === 'string' && rawTitle.text.trim() ? rawTitle.text.trim() : 'Financial Chart';
-  const chartSubtitle = typeof rawTitle?.subtext === 'string' && rawTitle.subtext.trim() ? rawTitle.subtext.trim() : null;
+  const safeSlug = chartTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chart';
+
+  const rawTooltip = clean.tooltip && typeof clean.tooltip === 'object' && !Array.isArray(clean.tooltip) ? { ...clean.tooltip } : {};
+  if (typeof rawTooltip.formatter === 'string') {
+    rawTooltip.formatter = rawTooltip.formatter.replace(/<[^>]*>/g, '').replace(/javascript:/gi, '');
+  } else if (rawTooltip.formatter) {
+    delete rawTooltip.formatter;
+  }
 
   const safeOption: Record<string, any> = {
     ...clean,
     backgroundColor: 'transparent',
     animationDuration: clean.animationDuration ?? 350,
     animationDurationUpdate: clean.animationDurationUpdate ?? 250,
-    title: { show: false },
-    aria: {
-      ...(clean.aria && typeof clean.aria === 'object' ? clean.aria : {}),
-      enabled: true,
-      decal: { show: decal },
+    aria: { enabled: true, decal: { show: decal } },
+    tooltip: {
+      trigger: ['bar', 'line', 'boxplot'].includes(primaryType) && !clean.calendar ? 'axis' : 'item',
+      ...rawTooltip,
+      confine: true,
+      renderMode: 'richText',
     },
-    tooltip: sanitizeTooltip(clean.tooltip, needsAxisTooltip ? 'axis' : 'item'),
+    // Built-in ECharts PNG download (`ToolboxComponent`), aligned cleanly with overlay controls
+    toolbox: {
+      show: true,
+      top: 0,
+      padding: 0,
+      itemSize: 13,
+      right: variant === 'viewer' ? 28 : 52,
+      feature: {
+        saveAsImage: {
+          show: true,
+          title: 'Download PNG',
+          type: 'png',
+          pixelRatio: 2,
+          name: safeSlug,
+          backgroundColor: isDark ? '#111113' : '#ffffff',
+        },
+      },
+    },
   };
 
-  if (clean.legend && typeof clean.legend === 'object' && !Array.isArray(clean.legend)) {
-    safeOption.legend = {
-      type: 'scroll',
-      bottom: 6,
-      left: 'center',
-      ...clean.legend,
+  if (rawTitle && typeof rawTitle === 'object') {
+    safeOption.title = {
+      ...rawTitle,
+      left: rawTitle.left ?? 12,
+      top: rawTitle.top ?? 8,
+      textStyle: { fontSize: 13, fontWeight: 600, ...(rawTitle.textStyle || {}) },
     };
+  }
+
+  if (clean.legend && typeof clean.legend === 'object' && !Array.isArray(clean.legend)) {
+    safeOption.legend = { type: 'scroll', bottom: 6, left: 'center', ...clean.legend };
   } else if (seriesArr.length > 1 && clean.legend !== false && primaryType !== 'sankey' && primaryType !== 'treemap') {
     safeOption.legend = { type: 'scroll', bottom: 6, left: 'center' };
   }
@@ -143,65 +130,44 @@ export function sanitizeChartOption(
   if (isCartesian && !clean.calendar) {
     const baseGrid = clean.grid && typeof clean.grid === 'object' && !Array.isArray(clean.grid) ? clean.grid : {};
     safeOption.grid = {
-      top: 22,
-      left: 16,
-      right: 24,
+      top: rawTitle?.subtext ? 54 : rawTitle?.text ? 44 : 34,
+      left: 14,
+      right: 22,
       bottom: safeOption.legend ? 42 : 18,
       ...baseGrid,
       containLabel: true,
     };
   }
 
-  // Keep markLine labels inside plot area so values never clip at right card edge
-  const normalizedSeries = seriesArr.map((s: any) => {
+  safeOption.series = seriesArr.map((s: any) => {
     if (!s || typeof s !== 'object') return s;
-    const next = {
-      ...s,
-      animationDuration: s.animationDuration ?? 350,
-    };
-    if (!interactiveZoom) {
-      next.roam = false;
-    }
+    const next = { ...s, animationDuration: s.animationDuration ?? 350 };
+    if (!interactiveZoom) next.roam = false;
     if (String(next.type || '').toLowerCase() === 'sankey') {
-      next.left = next.left ?? 16;
-      next.right = next.right ?? 140;
-      next.top = next.top ?? 16;
+      next.left = next.left ?? 12;
+      next.right = next.right ?? '24%';
+      next.top = next.top ?? (rawTitle?.text ? 48 : 24);
       next.bottom = next.bottom ?? 16;
     }
     if (next.markLine && typeof next.markLine === 'object') {
       next.markLine = {
         ...next.markLine,
-        label: {
-          position: 'insideEndTop',
-          ...(next.markLine.label && typeof next.markLine.label === 'object' ? next.markLine.label : {}),
-        },
+        label: { position: 'insideEndTop', ...(next.markLine.label || {}) },
       };
     }
     return next;
   });
 
-  // Prevent chat scroll traps inline; enable DataZoom slider & wheel zoom only in Modal / Viewer
   if (!interactiveZoom) {
     delete safeOption.dataZoom;
-    safeOption.series = normalizedSeries;
-  } else {
-    safeOption.series = normalizedSeries;
-    if (isCartesian && !clean.calendar && !clean.dataZoom) {
-      safeOption.dataZoom = [
-        { type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true },
-        { type: 'slider', height: 18, bottom: safeOption.legend ? 30 : 8 },
-      ];
-      if (safeOption.grid) {
-        safeOption.grid.bottom = safeOption.legend ? 66 : 44;
-      }
-    }
+  } else if (isCartesian && !clean.calendar && !clean.dataZoom) {
+    safeOption.dataZoom = [
+      { type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true },
+      { type: 'slider', height: 16, bottom: safeOption.legend ? 34 : 8 },
+    ];
+    if (safeOption.grid) safeOption.grid.bottom = safeOption.legend ? 72 : 44;
   }
 
-  return {
-    ok: true,
-    option: safeOption,
-    title: chartTitle,
-    subtitle: chartSubtitle,
-    heightPx: inferChartHeight(safeOption, variant),
-  };
+  const heightPx = variant === 'viewer' ? 440 : primaryType === 'gauge' || clean.calendar ? 250 : primaryType === 'treemap' || primaryType === 'sankey' ? 360 : 310;
+  return { ok: true, option: safeOption, title: chartTitle, heightPx };
 }

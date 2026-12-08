@@ -14,7 +14,6 @@ export * from './Unit10ColorTokens';
 export * from './Unit14AllToolMatrix';
 export * from './Unit15Tables';
 export * from './Unit16MermaidDiagrams';
-export * from './Unit16BECharts';
 export * from './Unit17CodeBlocks';
 export * from './Unit19Typography';
 export * from './Unit20FileViewerStates';
