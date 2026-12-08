@@ -9,7 +9,7 @@ import { ImageViewer } from './renderers/ImageViewer';
 import { PdfViewer } from './renderers/PdfViewer';
 import { FileViewerNotice } from './renderers/FileViewerNotice';
 import { ExcelViewerCard } from './renderers/ExcelViewerCard';
-import { EChartsViewerCard } from './renderers/EChartsViewerCard';
+import { EChartsRenderer } from '@/components/renderers/echarts/EChartsRenderer';
 import { AgentMarkdown } from '@/components/markdown/AgentMarkdown';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { fastFormatJsonLine } from '@/features/viewer/utils/fastJsonFormatter';
@@ -243,7 +243,7 @@ export default function SafeFileViewer({
 
       {/* Content Body */}
       {isECharts && viewMode === 'preview' ? (
-        <div className="flex-1 overflow-hidden bg-[var(--bg-app)]">
+        <div className="flex-1 overflow-hidden p-3 bg-[var(--bg-app)] flex flex-col">
           <ErrorBoundary
             scope="echarts-viewer"
             fallback={
@@ -252,7 +252,7 @@ export default function SafeFileViewer({
               </pre>
             }
           >
-            <EChartsViewerCard content={content || ''} />
+            <EChartsRenderer spec={content || ''} variant="viewer" className="flex-1 min-h-0" />
           </ErrorBoundary>
         </div>
       ) : isMarkdown && viewMode === 'preview' ? (

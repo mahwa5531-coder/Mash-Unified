@@ -9,6 +9,18 @@ export type SanitizedChartResult =
   | { ok: true; option: Record<string, any>; title: string; heightPx: number }
   | { ok: false; error: string };
 
+export const SUPPORTED_SERIES_TYPES = new Set([
+  'bar',
+  'line',
+  'pie',
+  'scatter',
+  'heatmap',
+  'boxplot',
+  'treemap',
+  'sankey',
+  'gauge',
+]);
+
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const JS_CALLBACK_RE = /^\s*(?:function\s*\(|\(?[\w\s,]*\)?\s*=>)/;
 
@@ -39,9 +51,16 @@ function deepSanitizeValue(val: unknown): unknown {
   return val;
 }
 
+function sanitizeTitleObj(titleObj: any) {
+  if (!titleObj || typeof titleObj !== 'object') return titleObj;
+  // Security Handbook: title.link / title.sublink pass raw URLs unsanitized — strip them
+  const { link: _link, sublink: _sublink, ...rest } = titleObj;
+  return rest;
+}
+
 /**
- * Parses and sanitizes LLM ECharts JSON while wiring built-in ECharts features
- * (`toolbox.saveAsImage`, `aria.decal`, `grid.containLabel`, and XSS-safe `richText` tooltips).
+ * Parses and sanitizes untrusted ECharts JSON while delegating layout, themes,
+ * tooltips (`richText` + auto-confine), and PNG export (`toolbox.saveAsImage`) to ECharts 6 built-ins.
  */
 export function sanitizeChartOption(
   rawSpec: string,
@@ -67,10 +86,24 @@ export function sanitizeChartOption(
     return { ok: false, error: 'Chart option must include at least one series' };
   }
 
-  const primaryType = String(seriesArr[0]?.type || '').toLowerCase();
+  for (const s of seriesArr) {
+    const sType = String(s?.type || '').toLowerCase();
+    if (!sType || !SUPPORTED_SERIES_TYPES.has(sType)) {
+      return {
+        ok: false,
+        error: `Unsupported chart type '${sType || 'unknown'}'. Supported: ${Array.from(SUPPORTED_SERIES_TYPES).join(', ')}`,
+      };
+    }
+  }
+
+  const primaryType = String(seriesArr[0].type).toLowerCase();
   const isCartesian = Boolean(clean.xAxis || clean.yAxis) || ['bar', 'line', 'scatter', 'boxplot', 'heatmap'].includes(primaryType);
-  const rawTitle = Array.isArray(clean.title) ? clean.title[0] : clean.title;
-  const chartTitle = typeof rawTitle?.text === 'string' && rawTitle.text.trim() ? rawTitle.text.trim() : 'Financial Chart';
+
+  const sanitizedTitle = Array.isArray(clean.title)
+    ? clean.title.map(sanitizeTitleObj)
+    : sanitizeTitleObj(clean.title);
+  const firstTitle = Array.isArray(sanitizedTitle) ? sanitizedTitle[0] : sanitizedTitle;
+  const chartTitle = typeof firstTitle?.text === 'string' && firstTitle.text.trim() ? firstTitle.text.trim() : 'Financial Chart';
   const safeSlug = chartTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chart';
 
   const rawTooltip = clean.tooltip && typeof clean.tooltip === 'object' && !Array.isArray(clean.tooltip) ? { ...clean.tooltip } : {};
@@ -82,6 +115,7 @@ export function sanitizeChartOption(
 
   const safeOption: Record<string, any> = {
     ...clean,
+    ...(sanitizedTitle !== undefined ? { title: sanitizedTitle } : {}),
     backgroundColor: 'transparent',
     animationDuration: clean.animationDuration ?? 350,
     animationDurationUpdate: clean.animationDurationUpdate ?? 250,
@@ -89,10 +123,9 @@ export function sanitizeChartOption(
     tooltip: {
       trigger: ['bar', 'line', 'boxplot'].includes(primaryType) && !clean.calendar ? 'axis' : 'item',
       ...rawTooltip,
-      confine: true,
+      // TooltipRichContent paints via ZRender Canvas (no innerHTML) and defaults confine: true
       renderMode: 'richText',
     },
-    // Built-in ECharts PNG download (`ToolboxComponent`), aligned cleanly with overlay controls
     toolbox: {
       show: true,
       top: 0,
@@ -112,41 +145,19 @@ export function sanitizeChartOption(
     },
   };
 
-  if (rawTitle && typeof rawTitle === 'object') {
-    safeOption.title = {
-      ...rawTitle,
-      left: rawTitle.left ?? 12,
-      top: rawTitle.top ?? 8,
-      textStyle: { fontSize: 13, fontWeight: 600, ...(rawTitle.textStyle || {}) },
-    };
-  }
-
   if (clean.legend && typeof clean.legend === 'object' && !Array.isArray(clean.legend)) {
-    safeOption.legend = { type: 'scroll', bottom: 6, left: 'center', ...clean.legend };
+    safeOption.legend = { type: 'scroll', ...clean.legend };
   } else if (seriesArr.length > 1 && clean.legend !== false && primaryType !== 'sankey' && primaryType !== 'treemap') {
-    safeOption.legend = { type: 'scroll', bottom: 6, left: 'center' };
-  }
-
-  if (isCartesian && !clean.calendar) {
-    const baseGrid = clean.grid && typeof clean.grid === 'object' && !Array.isArray(clean.grid) ? clean.grid : {};
-    safeOption.grid = {
-      top: rawTitle?.subtext ? 54 : rawTitle?.text ? 44 : 34,
-      left: 14,
-      right: 22,
-      bottom: safeOption.legend ? 42 : 18,
-      ...baseGrid,
-      containLabel: true,
-    };
+    safeOption.legend = { type: 'scroll' };
   }
 
   safeOption.series = seriesArr.map((s: any) => {
-    if (!s || typeof s !== 'object') return s;
     const next = { ...s, animationDuration: s.animationDuration ?? 350 };
     if (!interactiveZoom) next.roam = false;
-    if (String(next.type || '').toLowerCase() === 'sankey') {
+    if (String(next.type).toLowerCase() === 'sankey') {
       next.left = next.left ?? 12;
       next.right = next.right ?? '24%';
-      next.top = next.top ?? (rawTitle?.text ? 48 : 24);
+      next.top = next.top ?? (firstTitle?.text ? 48 : 24);
       next.bottom = next.bottom ?? 16;
     }
     if (next.markLine && typeof next.markLine === 'object') {
@@ -165,7 +176,10 @@ export function sanitizeChartOption(
       { type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true },
       { type: 'slider', height: 16, bottom: safeOption.legend ? 34 : 8 },
     ];
-    if (safeOption.grid) safeOption.grid.bottom = safeOption.legend ? 72 : 44;
+    safeOption.grid = {
+      ...(clean.grid && typeof clean.grid === 'object' && !Array.isArray(clean.grid) ? clean.grid : {}),
+      bottom: safeOption.legend ? 72 : 44,
+    };
   }
 
   const heightPx = variant === 'viewer' ? 440 : primaryType === 'gauge' || clean.calendar ? 250 : primaryType === 'treemap' || primaryType === 'sankey' ? 360 : 310;

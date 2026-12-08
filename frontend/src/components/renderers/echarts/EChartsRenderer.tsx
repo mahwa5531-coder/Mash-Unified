@@ -6,7 +6,6 @@ import type * as EChartsCoreType from 'echarts/core';
 import type { ECharts } from 'echarts/core';
 import { AlertCircle, Grid2x2, Maximize2, X } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
-import { useTurnViewport } from '@/features/chat/context/TurnViewportContext';
 import { cn } from '@/lib/utils';
 import { sanitizeChartOption } from './sanitizeChartOption';
 
@@ -19,7 +18,7 @@ function getECharts(): Promise<typeof EChartsCoreType> {
         echarts,
         { BarChart, LineChart, PieChart, ScatterChart, HeatmapChart, BoxplotChart, TreemapChart, SankeyChart, GaugeChart },
         { TitleComponent, TooltipComponent, ToolboxComponent, GridComponent, LegendComponent, DatasetComponent, TransformComponent, VisualMapComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent, CalendarComponent, AriaComponent },
-        { AxisBreak, LabelLayout, LegacyGridContainLabel },
+        { AxisBreak, LabelLayout },
         { CanvasRenderer },
       ] = await Promise.all([
         import('echarts/core'),
@@ -31,7 +30,7 @@ function getECharts(): Promise<typeof EChartsCoreType> {
       echarts.use([
         BarChart, LineChart, PieChart, ScatterChart, HeatmapChart, BoxplotChart, TreemapChart, SankeyChart, GaugeChart,
         TitleComponent, TooltipComponent, ToolboxComponent, GridComponent, LegendComponent, DatasetComponent, TransformComponent, VisualMapComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent, CalendarComponent, AriaComponent,
-        AxisBreak, LabelLayout, LegacyGridContainLabel,
+        AxisBreak, LabelLayout,
         CanvasRenderer,
       ]);
       return echarts;
@@ -57,7 +56,6 @@ function EChartsSurface({
   const chartRef = useRef<ECharts | null>(null);
   const appliedThemeRef = useRef<string | null>(null);
   const appliedSeriesTypeRef = useRef<string | null>(null);
-  const { isNearViewport } = useTurnViewport();
   const [inView, setInView] = useState(alwaysVisible);
 
   useEffect(() => {
@@ -75,11 +73,9 @@ function EChartsSurface({
     return () => io.disconnect();
   }, [alwaysVisible]);
 
-  const shouldMount = alwaysVisible || (isNearViewport && inView);
-
   useEffect(() => {
     const el = containerRef.current;
-    if (!shouldMount || !el) {
+    if (!inView || !el) {
       if (chartRef.current && !chartRef.current.isDisposed()) chartRef.current.dispose();
       chartRef.current = null;
       appliedThemeRef.current = null;
@@ -106,7 +102,7 @@ function EChartsSurface({
           appliedThemeRef.current = null;
         }
         if (!instance || instance.isDisposed()) {
-          instance = echarts.init(target, themeName, { renderer: 'canvas' });
+          instance = echarts.init(target, themeName, { renderer: 'canvas', useDirtyRect: true });
           chartRef.current = instance;
           appliedThemeRef.current = themeName;
         } else if (appliedThemeRef.current !== themeName) {
@@ -145,7 +141,7 @@ function EChartsSurface({
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [shouldMount, option, isDark, onError]);
+  }, [inView, option, isDark, onError]);
 
   useEffect(() => {
     return () => {
@@ -165,8 +161,8 @@ export interface EChartsRendererProps {
 }
 
 /**
- * Apache ECharts renderer powered by built-in `echarts/core` themes (`default`/`dark`),
- * built-in `ToolboxComponent` (`saveAsImage`), `AriaComponent` decal patterns, and modal `DataZoom`.
+ * Pure Apache ECharts renderer powered by built-in `echarts/core` themes (`default`/`dark`),
+ * ECharts 6 `outerBounds`, `ToolboxComponent` (`saveAsImage`), `AriaComponent` decal patterns, and `useDirtyRect`.
  */
 export const EChartsRenderer = memo(function EChartsRenderer({
   spec,
@@ -231,7 +227,6 @@ export const EChartsRenderer = memo(function EChartsRenderer({
           className
         )}
       >
-        {/* Minimal overlay controls next to built-in ECharts saveAsImage toolbox icon */}
         <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1">
           <button
             type="button"
