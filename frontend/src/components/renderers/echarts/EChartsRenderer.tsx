@@ -9,6 +9,8 @@ import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { cn } from '@/lib/utils';
 import { sanitizeChartOption } from './sanitizeChartOption';
 
+export const chartSpecRegistry = new WeakMap<Element, string>();
+
 let echartsPromise: Promise<typeof EChartsCoreType> | null = null;
 
 function getECharts(): Promise<typeof EChartsCoreType> {
@@ -37,6 +39,40 @@ function getECharts(): Promise<typeof EChartsCoreType> {
     })();
   }
   return echartsPromise;
+}
+
+/**
+ * Renders any ECharts spec offscreen in clean light mode at print resolution (PNG data URL).
+ * Reused by both PDF export and Portable Markdown export so charts match live UI 1:1.
+ */
+export async function renderEChartsSpecToPng(
+  spec: string,
+  { width = 720, height, pixelRatio = 3 }: { width?: number; height?: number; pixelRatio?: number } = {}
+): Promise<{ title: string; subtitle: string | null; dataUrl: string } | null> {
+  if (typeof document === 'undefined') return null;
+  const parsed = sanitizeChartOption(spec, { decal: false, isDark: false, interactiveZoom: false, variant: 'inline' });
+  if (!parsed.ok) return null;
+
+  const targetHeight = height ?? parsed.heightPx;
+  const echarts = await getECharts();
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;left:-99999px;top:0;width:${width}px;height:${targetHeight}px;pointer-events:none;`;
+  document.body.appendChild(host);
+
+  let inst: ECharts | null = null;
+  try {
+    inst = echarts.init(host, 'default', { renderer: 'canvas' });
+    const rawOpt = parsed.option;
+    const printOption = rawOpt.baseOption
+      ? { ...rawOpt, baseOption: { ...rawOpt.baseOption, animation: false } }
+      : { ...rawOpt, animation: false };
+    inst.setOption(printOption, { notMerge: true });
+    const dataUrl = inst.getDataURL({ type: 'png', pixelRatio, backgroundColor: '#ffffff' });
+    return { title: parsed.title, subtitle: parsed.subtitle, dataUrl };
+  } finally {
+    if (inst && !inst.isDisposed()) inst.dispose();
+    host.remove();
+  }
 }
 
 export function computeResponsiveHeight(
@@ -220,9 +256,14 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   const [decal, setDecal] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const inlineInstanceRef = useRef<ECharts | null>(null);
   const modalInstanceRef = useRef<ECharts | null>(null);
   const isViewer = variant === 'viewer';
+
+  useEffect(() => {
+    if (cardRef.current) chartSpecRegistry.set(cardRef.current, spec);
+  }, [spec]);
 
   const parsed = useMemo(
     () => (isStreaming ? null : sanitizeChartOption(spec, { decal, isDark, interactiveZoom: isViewer, variant })),
@@ -283,6 +324,8 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   return (
     <>
       <div
+        ref={cardRef}
+        data-echarts-card="true"
         className={cn(
           "rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#111113] overflow-hidden shadow-xs",
           !isViewer && "my-3",

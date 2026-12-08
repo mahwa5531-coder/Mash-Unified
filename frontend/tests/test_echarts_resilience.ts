@@ -154,7 +154,14 @@ assert.ok(!rendererSrc.includes('@/features/'), 'Pure renderer must not import f
 assert.ok(!fs.existsSync(path.resolve(__dirname, '../src/features/viewer/components/renderers/EChartsViewerCard.tsx')), 'Redundant EChartsViewerCard wrapper must be deleted');
 assert.ok(safeViewerSrc.includes('EChartsRenderer'), 'SafeFileViewer must mount EChartsRenderer directly');
 assert.ok(safeViewerSrc.includes('@container'), 'SafeFileViewer markdown container must enable @container queries');
+assert.ok(safeViewerSrc.includes('data-mash-viewer-root'), 'SafeFileViewer must mark viewer root for PDF export cloning');
+assert.ok(rendererSrc.includes('renderEChartsSpecToPng') && rendererSrc.includes('chartSpecRegistry'), 'EChartsRenderer must expose PNG/spec hooks for export');
+
+const exportUtilSrc = fs.readFileSync(path.resolve(__dirname, '../src/features/viewer/utils/exportDeliverable.ts'), 'utf8');
+const tabMenuSrc = fs.readFileSync(path.resolve(__dirname, '../src/features/viewer/components/ViewerTabMenu.tsx'), 'utf8');
+assert.ok(exportUtilSrc.includes('buildExportableHtml') && exportUtilSrc.includes('exportPortableMarkdown'), 'exportDeliverable.ts must provide PDF HTML + Portable MD export');
+assert.ok(tabMenuSrc.includes('Export as PDF') && tabMenuSrc.includes('Export Portable Markdown'), 'ViewerTabMenu must expose PDF & Portable Markdown export actions');
 assert.ok(promptSrc.includes('```echarts'), 'statutory_auditor.j2 must document echarts rendering contract');
-console.log('✓ Test 6: Zero-duplication, container-query sidebar fit & built-in ECharts 6 contracts verified');
+console.log('✓ Test 6: Zero-duplication, container-query sidebar fit, PDF/MD export & prompt contracts verified');
 
 console.log('\n>>> ALL ECHARTS RESILIENCE & MODULARITY TESTS PASSED <<<');

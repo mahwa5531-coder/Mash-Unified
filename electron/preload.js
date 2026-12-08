@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   openPath: (targetPath) => ipcRenderer.invoke('mash-open-path', targetPath),
+  exportPdf: (payload) => ipcRenderer.invoke('mash-export-pdf', payload),
+  exportPortableMarkdown: (payload) => ipcRenderer.invoke('mash-export-portable-md', payload),
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {

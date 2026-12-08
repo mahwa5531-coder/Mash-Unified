@@ -1,7 +1,7 @@
 "use client";
 
-import React from 'react';
-import { MoreVertical, Copy, Download, ExternalLink, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { MoreVertical, Copy, Download, ExternalLink, FileText, FileImage, X } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { BASE_URL } from '@/services/client';
 import { openSystemFile } from '@/services/files';
+import { exportPortableMarkdown, exportViewerToPdf } from '../utils/exportDeliverable';
 import type { TabItem } from '../types';
 
 interface ViewerTabMenuProps {
@@ -22,6 +23,36 @@ interface ViewerTabMenuProps {
 
 export function ViewerTabMenu({ activeTab, content = '', onCloseTab, sessionId }: ViewerTabMenuProps) {
   const sessionQuery = sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : '';
+  const [exporting, setExporting] = useState(false);
+  const nameLower = (activeTab.path || activeTab.title || '').toLowerCase();
+  const isMarkdown = nameLower.endsWith('.md');
+  const isChartOrMd = isMarkdown || nameLower.endsWith('.echarts.json');
+
+  const handleExportPdf = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await exportViewerToPdf({
+        title: activeTab.title || 'Deliverable',
+        filename: activeTab.title || 'Deliverable.pdf',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportPortableMd = async () => {
+    if (exporting || !content) return;
+    setExporting(true);
+    try {
+      await exportPortableMarkdown({
+        markdown: content,
+        filename: activeTab.title || 'Deliverable.md',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <DropdownMenu>
@@ -35,7 +66,7 @@ export function ViewerTabMenu({ activeTab, content = '', onCloseTab, sessionId }
           <MoreVertical size={13} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48 bg-white dark:bg-[#18181a] border border-zinc-200 dark:border-white/[0.08] shadow-xl p-1 rounded-xl">
+      <DropdownMenuContent align="end" className="w-56 bg-white dark:bg-[#18181a] border border-zinc-200 dark:border-white/[0.08] shadow-xl p-1 rounded-xl">
         {content && (
           <DropdownMenuItem
             onClick={() => navigator.clipboard.writeText(content).catch(() => {})}
@@ -54,6 +85,30 @@ export function ViewerTabMenu({ activeTab, content = '', onCloseTab, sessionId }
             <Copy className="h-3.5 w-3.5 text-muted-foreground" />
             <span>Copy Path</span>
           </DropdownMenuItem>
+        )}
+
+        {isChartOrMd && content && (
+          <>
+            <DropdownMenuItem
+              disabled={exporting}
+              onClick={handleExportPdf}
+              className="text-xs gap-2 cursor-pointer rounded-lg py-1.5"
+            >
+              <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{exporting ? 'Exporting...' : 'Export as PDF'}</span>
+            </DropdownMenuItem>
+            {isMarkdown && (
+              <DropdownMenuItem
+                disabled={exporting}
+                onClick={handleExportPortableMd}
+                className="text-xs gap-2 cursor-pointer rounded-lg py-1.5"
+              >
+                <FileImage className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Export Portable Markdown</span>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator className="my-1 bg-zinc-200 dark:bg-white/[0.06]" />
+          </>
         )}
 
         {activeTab.path && (

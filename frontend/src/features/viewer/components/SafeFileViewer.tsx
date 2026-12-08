@@ -243,7 +243,10 @@ export default function SafeFileViewer({
 
       {/* Content Body */}
       {isECharts && viewMode === 'preview' ? (
-        <div className="flex-1 overflow-auto custom-scrollbar p-3 bg-[var(--bg-app)] flex flex-col items-center">
+        <div
+          data-mash-viewer-root="true"
+          className="flex-1 overflow-auto custom-scrollbar p-3 bg-[var(--bg-app)] flex flex-col items-center"
+        >
           <ErrorBoundary
             scope="echarts-viewer"
             fallback={
@@ -256,7 +259,10 @@ export default function SafeFileViewer({
           </ErrorBoundary>
         </div>
       ) : isMarkdown && viewMode === 'preview' ? (
-        <div className="@container flex-1 overflow-auto custom-scrollbar min-h-full bg-[var(--bg-app)] text-zinc-900 dark:text-zinc-100">
+        <div
+          data-mash-viewer-root="true"
+          className="@container flex-1 overflow-auto custom-scrollbar min-h-full bg-[var(--bg-app)] text-zinc-900 dark:text-zinc-100"
+        >
           <ErrorBoundary
             scope="markdown-viewer"
             fallback={

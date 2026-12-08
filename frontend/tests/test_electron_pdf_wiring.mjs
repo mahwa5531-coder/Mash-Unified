@@ -87,4 +87,19 @@ assert.ok(
 );
 console.log('  [PASS] 5. Backend artifacts router serves PDFs inline as application/pdf for streaming.');
 
+// 5. Check Electron PDF & Portable Markdown Export IPC handlers and preload bindings
+assert.ok(
+  /mash-export-pdf/.test(electronCode) && /printToPDF/.test(electronCode) && /javascript:\s*false/.test(electronCode),
+  'electron/ipcHandlers.js must register mash-export-pdf with printToPDF and javascript: false sandbox'
+);
+assert.ok(
+  /mash-export-portable-md/.test(electronCode),
+  'electron/ipcHandlers.js must register mash-export-portable-md'
+);
+assert.ok(
+  /exportPdf:/.test(preloadJs) && /exportPortableMarkdown:/.test(preloadJs),
+  'electron/preload.js must expose exportPdf and exportPortableMarkdown on window.electronAPI'
+);
+console.log('  [PASS] 6. Electron printToPDF & portable Markdown IPC export handlers verified.');
+
 console.log('[SUCCESS] All Electron Desktop PDF & Native File Opening Wiring tests PASSED!');

@@ -234,3 +234,19 @@ body,
   display: block;
   margin: 0 auto;
 }
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  html, body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    color-scheme: light !important;
+  }
+  .mash-mermaid, table, blockquote, pre, figure {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
