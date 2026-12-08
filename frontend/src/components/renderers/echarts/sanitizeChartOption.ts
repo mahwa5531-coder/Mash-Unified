@@ -263,45 +263,87 @@ export function sanitizeChartOption(
     return next;
   });
 
-  // Responsive compaction for narrow Right Sidebar (< 420px canvas width)
+  // Responsive compaction for narrow Right Sidebar (< 420px canvas width) + clean desktop restore on maximize
   const mediaRules: any[] = [];
   if (primaryType === 'sankey') {
-    mediaRules.push({
-      query: { maxWidth: 420 },
-      option: {
-        series: [{
-          orient: 'vertical',
-          left: 10,
-          right: 10,
-          top: 22,
-          bottom: 22,
-          nodeWidth: 14,
-          nodeGap: 10,
-          label: { position: 'top', fontSize: 9.5, width: 88, overflow: 'truncate' },
-        }],
+    mediaRules.push(
+      {
+        query: { maxWidth: 420 },
+        option: {
+          series: [{
+            orient: 'vertical',
+            left: 10,
+            right: 10,
+            top: 22,
+            bottom: 22,
+            nodeWidth: 14,
+            nodeGap: 10,
+            label: { position: 'top', fontSize: 9.5, width: 88, overflow: 'truncate' },
+          }],
+        },
       },
-    });
+      {
+        option: {
+          series: [{
+            orient: 'horizontal',
+            left: 14,
+            right: '22%',
+            top: 16,
+            bottom: 16,
+            nodeWidth: 20,
+            nodeGap: 8,
+            label: { position: 'right', fontSize: 12, overflow: 'none' },
+          }],
+        },
+      }
+    );
   } else if (primaryType === 'pie') {
-    mediaRules.push({
-      query: { maxWidth: 420 },
-      option: {
-        legend: { orient: 'horizontal', bottom: 2, left: 'center', itemGap: 10, textStyle: { fontSize: 10 } },
-        series: [{ center: ['50%', '43%'], radius: ['38%', '64%'], label: { fontSize: 10 } }],
+    const baseSeries0 = safeOption.series[0] || {};
+    mediaRules.push(
+      {
+        query: { maxWidth: 420 },
+        option: {
+          legend: { orient: 'horizontal', bottom: 2, left: 'center', itemGap: 10, textStyle: { fontSize: 10 } },
+          series: [{ center: ['50%', '43%'], radius: ['38%', '64%'], label: { fontSize: 10 } }],
+        },
       },
-    });
+      {
+        option: {
+          ...(safeOption.legend ? { legend: safeOption.legend } : {}),
+          series: [{
+            center: baseSeries0.center ?? ['50%', '50%'],
+            radius: baseSeries0.radius ?? ['42%', '70%'],
+            label: { fontSize: 12 },
+          }],
+        },
+      }
+    );
   } else if (isCartesian && !clean.calendar) {
-    mediaRules.push({
-      query: { maxWidth: 420 },
-      option: {
-        legend: { itemGap: 10, textStyle: { fontSize: 10 } },
-        xAxis: Array.isArray(safeOption.xAxis)
-          ? safeOption.xAxis.map(() => ({ axisLabel: { fontSize: 10, hideOverlap: true }, nameTextStyle: { fontSize: 10 } }))
-          : { axisLabel: { fontSize: 10, hideOverlap: true }, nameTextStyle: { fontSize: 10 } },
-        yAxis: Array.isArray(safeOption.yAxis)
-          ? safeOption.yAxis.map(() => ({ splitNumber: 4, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } }))
-          : { splitNumber: 4, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } },
+    mediaRules.push(
+      {
+        query: { maxWidth: 420 },
+        option: {
+          legend: { itemGap: 10, textStyle: { fontSize: 10 } },
+          xAxis: Array.isArray(safeOption.xAxis)
+            ? safeOption.xAxis.map(() => ({ axisLabel: { fontSize: 10, hideOverlap: true }, nameTextStyle: { fontSize: 10 } }))
+            : { axisLabel: { fontSize: 10, hideOverlap: true }, nameTextStyle: { fontSize: 10 } },
+          yAxis: Array.isArray(safeOption.yAxis)
+            ? safeOption.yAxis.map(() => ({ splitNumber: 4, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } }))
+            : { splitNumber: 4, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } },
+        },
       },
-    });
+      {
+        option: {
+          ...(safeOption.legend ? { legend: safeOption.legend } : {}),
+          xAxis: Array.isArray(safeOption.xAxis)
+            ? safeOption.xAxis.map(() => ({ axisLabel: { fontSize: 12, hideOverlap: true }, nameTextStyle: { fontSize: 12 } }))
+            : { axisLabel: { fontSize: 12, hideOverlap: true }, nameTextStyle: { fontSize: 12 } },
+          yAxis: Array.isArray(safeOption.yAxis)
+            ? safeOption.yAxis.map(() => ({ splitNumber: 5, axisLabel: { fontSize: 12 }, nameTextStyle: { fontSize: 12 } }))
+            : { splitNumber: 5, axisLabel: { fontSize: 12 }, nameTextStyle: { fontSize: 12 } },
+        },
+      }
+    );
   }
 
   if (!interactiveZoom) {

@@ -133,7 +133,17 @@ function EChartsSurface({
       setInView(true);
       return;
     }
-    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: '250px 0px' });
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && r.bottom >= -400 && r.top <= (window.innerHeight || 960) + 400) {
+      setInView(true);
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const last = entries[entries.length - 1];
+        if (last) setInView(last.isIntersecting);
+      },
+      { rootMargin: '400px 0px' }
+    );
     io.observe(el);
     return () => io.disconnect();
   }, [alwaysVisible]);

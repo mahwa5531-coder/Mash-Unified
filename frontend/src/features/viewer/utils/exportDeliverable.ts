@@ -41,13 +41,12 @@ function toChartSlug(title: string, used: Set<string>): string {
  */
 export async function buildExportableHtml(viewerRoot: HTMLElement, title: string): Promise<string> {
   const origCards = Array.from(viewerRoot.querySelectorAll('[data-echarts-card="true"]'));
-  const renderedCharts = await Promise.all(
-    origCards.map(async (card) => {
-      const spec = chartSpecRegistry.get(card);
-      if (!spec) return null;
-      return renderEChartsSpecToPng(spec, { width: 720, pixelRatio: 3 });
-    })
-  );
+  // Render sequentially so only one offscreen canvas buffer exists in RAM at a time (constant memory for 30+ chart docs)
+  const renderedCharts: Array<Awaited<ReturnType<typeof renderEChartsSpecToPng>>> = [];
+  for (const card of origCards) {
+    const spec = chartSpecRegistry.get(card);
+    renderedCharts.push(spec ? await renderEChartsSpecToPng(spec, { width: 720, pixelRatio: 3 }) : null);
+  }
 
   const cloned = viewerRoot.cloneNode(true) as HTMLElement;
   cloned.classList.remove('dark', 'overflow-auto', 'overflow-hidden', 'h-full', 'min-h-full');
@@ -176,13 +175,11 @@ export async function exportPortableMarkdown({
   const isElectron = Boolean(window.electronAPI?.exportPortableMarkdown);
 
   let outMd = markdown;
-  // Walk matches in reverse index order so string replacement offsets stay exact
-  const rendered = await Promise.all(
-    matches.map(async (m) => ({
-      match: m,
-      png: await renderEChartsSpecToPng(m[2], { width: 720, pixelRatio: 2 }),
-    }))
-  );
+  // Render sequentially to bound offscreen canvas peak RAM, then replace in reverse offset order
+  const rendered: Array<{ match: RegExpMatchArray; png: Awaited<ReturnType<typeof renderEChartsSpecToPng>> }> = [];
+  for (const m of matches) {
+    rendered.push({ match: m, png: await renderEChartsSpecToPng(m[2], { width: 720, pixelRatio: 2 }) });
+  }
 
   for (let i = rendered.length - 1; i >= 0; i--) {
     const { match, png } = rendered[i];

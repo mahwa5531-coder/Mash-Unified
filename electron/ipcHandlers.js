@@ -13,6 +13,11 @@ const BLOCKED_EXTENSIONS = new Set([
   '.lnk', '.url', '.hta', '.reg', '.msc', '.cpl', '.appref-ms',
 ]);
 
+function sanitizeExportFilename(rawName, requiredExt) {
+  const clean = path.basename(String(rawName || 'Deliverable')).replace(/[^\w.-]+/g, '_') || 'Deliverable';
+  return clean.toLowerCase().endsWith(requiredExt) ? clean : `${clean.replace(/\.[^.]+$/, '')}${requiredExt}`;
+}
+
 function isTrustedMainFrame(event, getMainWindow) {
   const win = getMainWindow?.();
   return Boolean(win && !win.isDestroyed() && event?.sender === win.webContents && event?.senderFrame === win.webContents.mainFrame);
@@ -109,8 +114,7 @@ function registerIpcHandlers({
     const html = typeof payload?.html === 'string' ? payload.html : '';
     if (!html) return { ok: false, error: 'Empty print document' };
 
-    const safeBase = path.basename(String(payload?.defaultFilename || 'Deliverable')).replace(/[^\w.-]+/g, '_');
-    const pdfName = safeBase.toLowerCase().endsWith('.pdf') ? safeBase : `${safeBase.replace(/\.[^.]+$/, '')}.pdf`;
+    const pdfName = sanitizeExportFilename(payload?.defaultFilename, '.pdf');
 
     const win = getMainWindow();
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
@@ -161,8 +165,7 @@ function registerIpcHandlers({
     const markdown = typeof payload?.markdown === 'string' ? payload.markdown : '';
     if (!markdown) return { ok: false, error: 'Empty markdown document' };
 
-    const safeBase = path.basename(String(payload?.defaultFilename || 'Deliverable')).replace(/[^\w.-]+/g, '_');
-    const mdName = safeBase.toLowerCase().endsWith('.md') ? safeBase : `${safeBase.replace(/\.[^.]+$/, '')}.md`;
+    const mdName = sanitizeExportFilename(payload?.defaultFilename, '.md');
 
     const win = getMainWindow();
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
