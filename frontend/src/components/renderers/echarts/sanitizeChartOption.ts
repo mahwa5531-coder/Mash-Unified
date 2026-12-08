@@ -6,7 +6,7 @@ export interface SanitizeChartOptions {
 }
 
 export type SanitizedChartResult =
-  | { ok: true; option: Record<string, any>; title: string; heightPx: number }
+  | { ok: true; option: Record<string, any>; title: string; subtitle: string | null; heightPx: number }
   | { ok: false; error: string };
 
 export const SUPPORTED_SERIES_TYPES = new Set([
@@ -20,6 +20,16 @@ export const SUPPORTED_SERIES_TYPES = new Set([
   'sankey',
   'gauge',
 ]);
+
+// Fixed high-contrast accessible financial palette (replaces arbitrary LLM hex colors)
+export const AUDIT_PALETTE = [
+  '#3b82f6', // Primary Blue
+  '#10b981', // Verified Emerald
+  '#f59e0b', // Caution Amber
+  '#ef4444', // Exception Rose
+  '#8b5cf6', // Secondary Violet
+  '#06b6d4', // Accent Cyan
+];
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const JS_CALLBACK_RE = /^\s*(?:function\s*\(|\(?[\w\s,]*\)?\s*=>)/;
@@ -53,14 +63,33 @@ function deepSanitizeValue(val: unknown): unknown {
 
 function sanitizeTitleObj(titleObj: any) {
   if (!titleObj || typeof titleObj !== 'object') return titleObj;
-  // Security Handbook: title.link / title.sublink pass raw URLs unsanitized — strip them
   const { link: _link, sublink: _sublink, ...rest } = titleObj;
   return rest;
 }
 
+function stripColorOverrides(obj: any): any {
+  if (!obj || typeof obj !== 'object') return obj;
+  const { color, ...rest } = obj;
+  return color === 'transparent' ? { ...rest, color: 'transparent' } : rest;
+}
+
+function normalizeAxis(axis: any, isSecondaryY = false): any {
+  if (!axis || typeof axis !== 'object') return axis;
+  return {
+    ...axis,
+    axisTick: { show: false, ...(axis.axisTick || {}) },
+    axisLabel: { hideOverlap: true, ...(axis.axisLabel || {}) },
+    ...(isSecondaryY
+      ? { splitLine: { show: false } }
+      : axis.type === 'value'
+        ? { splitLine: { lineStyle: { type: 'dashed', opacity: 0.35, ...(axis.splitLine?.lineStyle || {}) } } }
+        : {}),
+  };
+}
+
 /**
- * Parses and sanitizes untrusted ECharts JSON while delegating layout, themes,
- * tooltips (`richText` + auto-confine), and PNG export (`toolbox.saveAsImage`) to ECharts 6 built-ins.
+ * Parses, sanitizes, and applies an industry-standard layout & fixed corporate palette:
+ * DOM header owns Title/Subtitle/Controls (`title.show: false` in Canvas), leaving the Canvas clean and spacious.
  */
 export function sanitizeChartOption(
   rawSpec: string,
@@ -104,7 +133,7 @@ export function sanitizeChartOption(
     : sanitizeTitleObj(clean.title);
   const firstTitle = Array.isArray(sanitizedTitle) ? sanitizedTitle[0] : sanitizedTitle;
   const chartTitle = typeof firstTitle?.text === 'string' && firstTitle.text.trim() ? firstTitle.text.trim() : 'Financial Chart';
-  const safeSlug = chartTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chart';
+  const chartSubtitle = typeof firstTitle?.subtext === 'string' && firstTitle.subtext.trim() ? firstTitle.subtext.trim() : null;
 
   const rawTooltip = clean.tooltip && typeof clean.tooltip === 'object' && !Array.isArray(clean.tooltip) ? { ...clean.tooltip } : {};
   if (typeof rawTooltip.formatter === 'string') {
@@ -113,80 +142,167 @@ export function sanitizeChartOption(
     delete rawTooltip.formatter;
   }
 
+  const hasYAxisName = Array.isArray(clean.yAxis)
+    ? clean.yAxis.some((a: any) => Boolean(a?.name))
+    : Boolean(clean.yAxis?.name);
+
   const safeOption: Record<string, any> = {
     ...clean,
-    ...(sanitizedTitle !== undefined ? { title: sanitizedTitle } : {}),
+    color: AUDIT_PALETTE,
     backgroundColor: 'transparent',
-    animationDuration: clean.animationDuration ?? 350,
-    animationDurationUpdate: clean.animationDurationUpdate ?? 250,
+    title: { show: false },
+    toolbox: { show: false },
+    animationDuration: clean.animationDuration ?? 320,
+    animationDurationUpdate: clean.animationDurationUpdate ?? 220,
     aria: { enabled: true, decal: { show: decal } },
     tooltip: {
       trigger: ['bar', 'line', 'boxplot'].includes(primaryType) && !clean.calendar ? 'axis' : 'item',
       ...rawTooltip,
-      // TooltipRichContent paints via ZRender Canvas (no innerHTML) and defaults confine: true
       renderMode: 'richText',
-    },
-    toolbox: {
-      show: true,
-      top: 0,
-      padding: 0,
-      itemSize: 13,
-      right: variant === 'viewer' ? 28 : 52,
-      feature: {
-        saveAsImage: {
-          show: true,
-          title: 'Download PNG',
-          type: 'png',
-          pixelRatio: 2,
-          name: safeSlug,
-          backgroundColor: isDark ? '#111113' : '#ffffff',
-        },
-      },
     },
   };
 
-  if (clean.legend && typeof clean.legend === 'object' && !Array.isArray(clean.legend)) {
-    safeOption.legend = { type: 'scroll', bottom: 4, ...clean.legend };
-  } else if (seriesArr.length > 1 && clean.legend !== false && primaryType !== 'sankey' && primaryType !== 'treemap') {
-    safeOption.legend = { type: 'scroll', bottom: 4 };
+  if (clean.xAxis) {
+    safeOption.xAxis = Array.isArray(clean.xAxis)
+      ? clean.xAxis.map((a: any) => normalizeAxis(a, false))
+      : normalizeAxis(clean.xAxis, false);
+  }
+  if (clean.yAxis) {
+    safeOption.yAxis = Array.isArray(clean.yAxis)
+      ? clean.yAxis.map((a: any, i: number) => normalizeAxis(a, i > 0))
+      : normalizeAxis(clean.yAxis, false);
   }
 
-  // Strip LLM-guessed pixel grid margins so ECharts 6 outerBounds auto-fits axes, title, and bottom legend cleanly
+  const showLegend = clean.legend !== false && primaryType !== 'sankey' && primaryType !== 'treemap' && primaryType !== 'gauge' &&
+    (seriesArr.length > 1 || Boolean(clean.legend) || primaryType === 'pie');
+
+  // Strip LLM-guessed pixel margins; only set clean top clearance for yAxis.name (and bottom clearance for visualMap sliders)
   if (isCartesian && !clean.calendar) {
-    delete safeOption.grid;
+    safeOption.grid = {
+      top: hasYAxisName ? 40 : 20,
+      ...(clean.visualMap && !showLegend ? { bottom: 68 } : {}),
+    };
   }
+
+  if (showLegend) {
+    const legObj = clean.legend && typeof clean.legend === 'object' && !Array.isArray(clean.legend) ? clean.legend : {};
+    safeOption.legend = { type: 'scroll', bottom: 4, itemGap: 16, ...legObj };
+  }
+
+  const isHorizontalBar = primaryType === 'bar' && (
+    (Array.isArray(clean.yAxis) ? clean.yAxis[0]?.type : clean.yAxis?.type) === 'category'
+  );
+  const isMultiSeries = seriesArr.length > 1;
 
   safeOption.series = seriesArr.map((s: any) => {
-    const next = { ...s, animationDuration: s.animationDuration ?? 350 };
-    if (!interactiveZoom) next.roam = false;
-    if (String(next.type).toLowerCase() === 'sankey') {
-      next.left = next.left ?? 12;
-      next.right = next.right ?? '24%';
-      next.top = next.top ?? (firstTitle?.text ? 48 : 24);
-      next.bottom = next.bottom ?? 16;
+    const sType = String(s.type).toLowerCase();
+    const next: Record<string, any> = {
+      ...s,
+      animationDuration: s.animationDuration ?? 320,
+    };
+
+    // Keep 'transparent' for Waterfall silent base series; strip arbitrary LLM hex colors
+    if (!next.silent) {
+      if (next.itemStyle) next.itemStyle = stripColorOverrides(next.itemStyle);
+      if (next.lineStyle) next.lineStyle = stripColorOverrides(next.lineStyle);
+      if (next.areaStyle) next.areaStyle = stripColorOverrides(next.areaStyle);
     }
+
+    if (!interactiveZoom) next.roam = false;
+
+    if (sType === 'bar' && !next.stack && !next.silent) {
+      next.itemStyle = {
+        borderRadius: isHorizontalBar ? [0, 4, 4, 0] : [4, 4, 0, 0],
+        ...(next.itemStyle || {}),
+      };
+    }
+
+    if (sType === 'line') {
+      next.showSymbol = next.showSymbol ?? false;
+      next.lineStyle = { width: 2.25, ...(next.lineStyle || {}) };
+      if (isMultiSeries && next.label) {
+        // Avoid cluttered line numbers overlapping adjacent bars; tooltips show exact values
+        next.label = { ...next.label, show: false };
+      }
+    }
+
+    if (sType === 'pie') {
+      next.radius = next.radius ?? ['42%', '70%'];
+      next.avoidLabelOverlap = true;
+      next.itemStyle = {
+        borderRadius: 4,
+        borderColor: isDark ? '#111113' : '#ffffff',
+        borderWidth: 2,
+        ...(next.itemStyle || {}),
+      };
+    }
+
+    if (sType === 'sankey') {
+      next.left = next.left ?? 14;
+      next.right = next.right ?? '22%';
+      next.top = next.top ?? 16;
+      next.bottom = next.bottom ?? 16;
+      next.emphasis = { focus: 'adjacency', ...(next.emphasis || {}) };
+    }
+
+    if (sType === 'gauge') {
+      // Keep dial label/value clear of 0/100 arc end ticks
+      next.radius = next.radius ?? '84%';
+      next.center = next.center ?? ['50%', '48%'];
+      next.detail = { offsetCenter: [0, '38%'], fontSize: 20, ...(next.detail || {}) };
+      next.title = { offsetCenter: [0, '78%'], fontSize: 11, ...(next.title || {}) };
+    }
+
     if (next.markLine && typeof next.markLine === 'object') {
       next.markLine = {
         ...next.markLine,
         label: { position: 'insideEndTop', ...(next.markLine.label || {}) },
       };
     }
+
     return next;
   });
+
+  // Responsive compaction for narrow Right Sidebar (~310px)
+  const mediaRules: any[] = [];
+  if (primaryType === 'sankey') {
+    mediaRules.push({
+      query: { maxWidth: 420 },
+      option: {
+        series: [{ right: '34%', nodeWidth: 12, label: { width: 82, overflow: 'truncate', fontSize: 10 } }],
+      },
+    });
+  } else if (isCartesian && !clean.calendar) {
+    mediaRules.push({
+      query: { maxWidth: 420 },
+      option: {
+        yAxis: Array.isArray(safeOption.yAxis)
+          ? safeOption.yAxis.map(() => ({ splitNumber: 4 }))
+          : { splitNumber: 4 },
+      },
+    });
+  }
 
   if (!interactiveZoom) {
     delete safeOption.dataZoom;
   } else if (isCartesian && !clean.calendar && !clean.dataZoom) {
     safeOption.dataZoom = [
       { type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true },
-      { type: 'slider', height: 16, bottom: safeOption.legend ? 34 : 8 },
+      { type: 'slider', height: 16, bottom: showLegend ? 34 : 8 },
     ];
-    safeOption.grid = {
-      ...(clean.grid && typeof clean.grid === 'object' && !Array.isArray(clean.grid) ? clean.grid : {}),
-      bottom: safeOption.legend ? 72 : 44,
-    };
+    safeOption.grid.bottom = showLegend ? 72 : 44;
   }
 
-  const heightPx = variant === 'viewer' ? 440 : primaryType === 'gauge' || clean.calendar ? 250 : primaryType === 'treemap' || primaryType === 'sankey' ? 360 : 310;
-  return { ok: true, option: safeOption, title: chartTitle, heightPx };
+  const finalOption = mediaRules.length > 0 ? { baseOption: safeOption, media: mediaRules } : safeOption;
+
+  const heightPx =
+    variant === 'viewer'
+      ? 440
+      : primaryType === 'gauge' || clean.calendar
+        ? 260
+        : primaryType === 'treemap' || primaryType === 'sankey'
+          ? 370
+          : 340;
+
+  return { ok: true, option: finalOption, title: chartTitle, subtitle: chartSubtitle, heightPx };
 }

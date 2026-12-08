@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  AUDIT_PALETTE,
   SUPPORTED_SERIES_TYPES,
   normalizeChartJsonInput,
   sanitizeChartOption,
@@ -11,35 +12,44 @@ console.log('===================================================================
 console.log('TESTING MODULAR ECHARTS SANITIZATION, HANDBOOK SECURITY & CONTRACTS');
 console.log('======================================================================\n');
 
-// 1. Valid JSON chart parses and wires built-in toolbox.saveAsImage, richText tooltip, and inline zoom lock
+// 1. Valid JSON chart parses with DOM title/subtitle, fixed AUDIT_PALETTE, richText tooltip, media rules, and inline zoom lock
 const validBar = JSON.stringify({
-  title: { text: 'AR Aging ($ Lakhs)' },
+  title: { text: 'AR Aging', subtext: 'INR Lakhs' },
   xAxis: { type: 'category', data: ['0-30', '31-60', '61-90', '>90'] },
-  yAxis: { type: 'value' },
+  yAxis: { type: 'value', name: 'INR Lakhs' },
   series: [{ name: 'Receivables', type: 'bar', data: [120, 45, 18, 9] }],
 });
 const res1 = sanitizeChartOption(validBar, { decal: false, isDark: true, interactiveZoom: false, variant: 'inline' });
 assert.equal(res1.ok, true);
 if (res1.ok) {
-  assert.equal(res1.title, 'AR Aging ($ Lakhs)');
-  assert.equal(res1.heightPx, 310);
-  assert.equal(res1.option.backgroundColor, 'transparent');
-  assert.equal(res1.option.tooltip.renderMode, 'richText');
-  assert.equal(res1.option.aria.decal.show, false);
-  assert.equal(res1.option.toolbox.feature.saveAsImage.type, 'png');
-  assert.equal(res1.option.series[0].roam, false);
-  assert.equal(res1.option.dataZoom, undefined);
+  const base1 = res1.option.baseOption ?? res1.option;
+  assert.equal(res1.title, 'AR Aging');
+  assert.equal(res1.subtitle, 'INR Lakhs');
+  assert.equal(res1.heightPx, 340);
+  assert.deepEqual(base1.color, AUDIT_PALETTE);
+  assert.equal(base1.backgroundColor, 'transparent');
+  assert.equal(base1.title.show, false, 'Canvas title must be hidden (owned by DOM header)');
+  assert.equal(base1.toolbox.show, false, 'Canvas toolbox must be hidden (owned by DOM header)');
+  assert.equal(base1.tooltip.renderMode, 'richText');
+  assert.equal(base1.aria.decal.show, false);
+  assert.equal(base1.series[0].roam, false);
+  assert.equal(base1.dataZoom, undefined);
+  assert.ok(Array.isArray(res1.option.media) && res1.option.media.length > 0, 'Cartesian charts must attach responsive media rules');
 }
-console.log('✓ Test 1: Valid chart parsed with built-in saveAsImage, richText tooltip, and inline zoom lock');
+console.log('✓ Test 1: Valid chart parsed with DOM header metadata, fixed palette, media queries & inline zoom lock');
 
-// 2. Repairs LLM wrappers (```echarts, option =, // comments, trailing commas)
+// 2. Repairs LLM wrappers, strips arbitrary hex colors (keeps transparent Waterfall base), suppresses noisy multi-series line labels
 const messyLlm = `\`\`\`echarts
 option = {
   // Trailing comma & comment test
   "title": { "text": "Cash Bridge" },
-  "xAxis": { "type": "category", "data": ["Open", "Close"], },
-  "yAxis": { "type": "value" },
-  "series": [{ "type": "bar", "data": [100, 140], }],
+  "xAxis": { "type": "category", "data": ["Open", "Delta", "Close"], },
+  "yAxis": [{ "type": "value" }, { "type": "value" }],
+  "series": [
+    { "name": "Base", "type": "bar", "stack": "w", "silent": true, "itemStyle": { "color": "transparent" }, "data": [0, 100, 0] },
+    { "name": "Flow", "type": "bar", "stack": "w", "itemStyle": { "color": "#ff00ff" }, "data": [100, 40, 140], },
+    { "name": "Margin %", "type": "line", "yAxisIndex": 1, "label": { "show": true }, "lineStyle": { "color": "#00ffaa" }, "data": [10, 12, 14] }
+  ],
 };
 \`\`\``;
 const normalized = normalizeChartJsonInput(messyLlm);
@@ -47,11 +57,16 @@ const res2 = sanitizeChartOption(messyLlm, { decal: true, isDark: false, interac
 assert.ok(!normalized.includes('```'), 'Must strip code fences');
 assert.equal(res2.ok, true, 'Must repair option=, comments, and trailing commas');
 if (res2.ok) {
-  assert.equal(res2.option.aria.decal.show, true);
-  assert.equal(res2.option.toolbox.feature.saveAsImage.backgroundColor, '#ffffff');
-  assert.ok(Array.isArray(res2.option.dataZoom), 'Modal/Viewer zoom must enable DataZoom');
+  const base2 = res2.option.baseOption ?? res2.option;
+  assert.equal(base2.aria.decal.show, true);
+  assert.equal(base2.series[0].itemStyle.color, 'transparent', 'Must preserve transparent Waterfall base');
+  assert.equal(base2.series[1].itemStyle.color, undefined, 'Must strip arbitrary LLM bar hex colors');
+  assert.equal(base2.series[2].lineStyle.color, undefined, 'Must strip arbitrary LLM line hex colors');
+  assert.equal(base2.series[2].label.show, false, 'Must suppress noisy line labels on multi-series charts');
+  assert.equal(base2.yAxis[1].splitLine.show, false, 'Secondary Y-axis must disable gridlines');
+  assert.ok(Array.isArray(base2.dataZoom), 'Modal/Viewer zoom must enable DataZoom');
 }
-console.log('✓ Test 2: Repaired fences, option=, comments, trailing commas & enabled Decal/DataZoom');
+console.log('✓ Test 2: Repaired wrappers, stripped arbitrary LLM colors (kept Waterfall transparent), hid noisy labels & secondary gridlines');
 
 // 3. Official Security Handbook Guard: XSS, title.link/sublink, JS callbacks, prototype pollution
 const unsafePayload = JSON.stringify({
@@ -79,12 +94,13 @@ const unsafePayload = JSON.stringify({
 const res3 = sanitizeChartOption(unsafePayload, { decal: false, isDark: true, interactiveZoom: false });
 assert.equal(res3.ok, true);
 if (res3.ok) {
+  const base3 = res3.option.baseOption ?? res3.option;
   assert.equal(({} as any).polluted, undefined, 'Must block prototype pollution');
-  assert.equal(res3.option.title.link, undefined, 'Must strip title.link raw URL');
-  assert.equal(res3.option.title.sublink, undefined, 'Must strip title.sublink raw URL');
-  assert.equal(res3.option.tooltip.renderMode, 'richText', 'Must force richText tooltip mode');
-  assert.ok(!String(res3.option.tooltip.formatter).includes('<'), 'Must strip HTML tags from tooltip formatter');
-  assert.equal(res3.option.series[0].label.formatter, undefined, 'Must strip JS callback strings');
+  assert.equal(base3.title.link, undefined, 'Must strip title.link raw URL');
+  assert.equal(base3.title.sublink, undefined, 'Must strip title.sublink raw URL');
+  assert.equal(base3.tooltip.renderMode, 'richText', 'Must force richText tooltip mode');
+  assert.ok(!String(base3.tooltip.formatter).includes('<'), 'Must strip HTML tags from tooltip formatter');
+  assert.equal(base3.series[0].label.formatter, undefined, 'Must strip JS callback strings');
 }
 console.log('✓ Test 3: Stripped title.link/sublink, HTML tags, JS callbacks, and prototype keys');
 
@@ -107,9 +123,10 @@ const promptSrc = fs.readFileSync(path.resolve(__dirname, '../../connector/app/p
 assert.ok(!agentMdSrc.includes('EChartsRenderer'), 'AgentMarkdown must stay decoupled from EChartsRenderer');
 assert.ok(agentMdSrc.includes("from './streamdownPlugins'"), 'AgentMarkdown must import extracted streamdownPlugins');
 assert.ok(pluginsSrc.includes("language: 'echarts'"), 'streamdownPlugins must register echarts renderer');
-assert.ok(rendererSrc.includes('ToolboxComponent'), 'EChartsRenderer must use built-in ToolboxComponent');
+assert.ok(rendererSrc.includes('getDataURL'), 'EChartsRenderer must export PNG via ECharts getDataURL');
+assert.ok(!rendererSrc.includes('ToolboxComponent'), 'DOM header replaces Canvas ToolboxComponent');
 assert.ok(rendererSrc.includes("isDark ? 'dark' : 'default'"), 'EChartsRenderer must use built-in ECharts themes');
-assert.ok(rendererSrc.includes('useDirtyRect: true'), 'EChartsRenderer must enable built-in useDirtyRect optimization');
+assert.ok(!rendererSrc.includes('useDirtyRect'), 'Must not enable useDirtyRect (prevents axis tick ghosting)');
 assert.ok(!rendererSrc.includes('LegacyGridContainLabel'), 'Must rely on ECharts 6 native outerBounds instead of LegacyGridContainLabel');
 assert.ok(!rendererSrc.includes('@/features/'), 'Pure renderer must not import features/ (ARCHITECTURE.md rule 3)');
 assert.ok(!fs.existsSync(path.resolve(__dirname, '../src/features/viewer/components/renderers/EChartsViewerCard.tsx')), 'Redundant EChartsViewerCard wrapper must be deleted');

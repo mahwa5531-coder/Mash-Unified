@@ -1,10 +1,10 @@
 "use client";
 
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type * as EChartsCoreType from 'echarts/core';
 import type { ECharts } from 'echarts/core';
-import { AlertCircle, Grid2x2, Maximize2, X } from 'lucide-react';
+import { AlertCircle, BarChart3, Download, Grid2x2, Maximize2, X } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { cn } from '@/lib/utils';
 import { sanitizeChartOption } from './sanitizeChartOption';
@@ -17,7 +17,7 @@ function getECharts(): Promise<typeof EChartsCoreType> {
       const [
         echarts,
         { BarChart, LineChart, PieChart, ScatterChart, HeatmapChart, BoxplotChart, TreemapChart, SankeyChart, GaugeChart },
-        { TitleComponent, TooltipComponent, ToolboxComponent, GridComponent, LegendComponent, DatasetComponent, TransformComponent, VisualMapComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent, CalendarComponent, AriaComponent },
+        { TitleComponent, TooltipComponent, GridComponent, LegendComponent, DatasetComponent, TransformComponent, VisualMapComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent, CalendarComponent, AriaComponent },
         { AxisBreak, LabelLayout },
         { CanvasRenderer },
       ] = await Promise.all([
@@ -29,7 +29,7 @@ function getECharts(): Promise<typeof EChartsCoreType> {
       ]);
       echarts.use([
         BarChart, LineChart, PieChart, ScatterChart, HeatmapChart, BoxplotChart, TreemapChart, SankeyChart, GaugeChart,
-        TitleComponent, TooltipComponent, ToolboxComponent, GridComponent, LegendComponent, DatasetComponent, TransformComponent, VisualMapComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent, CalendarComponent, AriaComponent,
+        TitleComponent, TooltipComponent, GridComponent, LegendComponent, DatasetComponent, TransformComponent, VisualMapComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent, CalendarComponent, AriaComponent,
         AxisBreak, LabelLayout,
         CanvasRenderer,
       ]);
@@ -45,12 +45,14 @@ function EChartsSurface({
   isDark,
   alwaysVisible,
   onError,
+  onInstance,
 }: {
   option: Record<string, any>;
   height: number | string;
   isDark: boolean;
   alwaysVisible: boolean;
   onError: (msg: string | null) => void;
+  onInstance?: (instance: ECharts | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ECharts | null>(null);
@@ -80,6 +82,7 @@ function EChartsSurface({
       chartRef.current = null;
       appliedThemeRef.current = null;
       appliedSeriesTypeRef.current = null;
+      onInstance?.(null);
       return;
     }
 
@@ -92,7 +95,8 @@ function EChartsSurface({
         if (cancelled || !containerRef.current) return;
         const target = containerRef.current;
         const themeName = isDark ? 'dark' : 'default';
-        const nextType = String((Array.isArray(option.series) ? option.series[0]?.type : option.series?.type) || '');
+        const baseOpt = option.baseOption || option;
+        const nextType = String((Array.isArray(baseOpt.series) ? baseOpt.series[0]?.type : baseOpt.series?.type) || '');
 
         let instance = chartRef.current;
         if (instance && !instance.isDisposed() && appliedSeriesTypeRef.current && appliedSeriesTypeRef.current !== nextType) {
@@ -102,7 +106,7 @@ function EChartsSurface({
           appliedThemeRef.current = null;
         }
         if (!instance || instance.isDisposed()) {
-          instance = echarts.init(target, themeName, { renderer: 'canvas', useDirtyRect: true });
+          instance = echarts.init(target, themeName, { renderer: 'canvas' });
           chartRef.current = instance;
           appliedThemeRef.current = themeName;
         } else if (appliedThemeRef.current !== themeName) {
@@ -112,6 +116,7 @@ function EChartsSurface({
 
         appliedSeriesTypeRef.current = nextType;
         instance.setOption(option, { notMerge: true });
+        onInstance?.(instance);
         onError(null);
 
         let lastW = target.clientWidth;
@@ -141,14 +146,15 @@ function EChartsSurface({
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [inView, option, isDark, onError]);
+  }, [inView, option, isDark, onError, onInstance]);
 
   useEffect(() => {
     return () => {
       if (chartRef.current && !chartRef.current.isDisposed()) chartRef.current.dispose();
       chartRef.current = null;
+      onInstance?.(null);
     };
-  }, []);
+  }, [onInstance]);
 
   return <div ref={containerRef} className="w-full" style={{ height }} />;
 }
@@ -161,8 +167,8 @@ export interface EChartsRendererProps {
 }
 
 /**
- * Pure Apache ECharts renderer powered by built-in `echarts/core` themes (`default`/`dark`),
- * ECharts 6 `outerBounds`, `ToolboxComponent` (`saveAsImage`), `AriaComponent` decal patterns, and `useDirtyRect`.
+ * Industry-standard Apache ECharts renderer:
+ * Responsive CSS header (Title · Unit + Decal / PNG / Expand) keeps Canvas purely focused on data.
  */
 export const EChartsRenderer = memo(function EChartsRenderer({
   spec,
@@ -174,6 +180,8 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   const [decal, setDecal] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const inlineInstanceRef = useRef<ECharts | null>(null);
+  const modalInstanceRef = useRef<ECharts | null>(null);
   const isViewer = variant === 'viewer';
 
   const parsed = useMemo(
@@ -194,6 +202,20 @@ export const EChartsRenderer = memo(function EChartsRenderer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isModalOpen]);
+
+  const setInlineRef = useCallback((inst: ECharts | null) => { inlineInstanceRef.current = inst; }, []);
+  const setModalRef = useCallback((inst: ECharts | null) => { modalInstanceRef.current = inst; }, []);
+
+  const handleDownloadPng = useCallback((title: string, inst: ECharts | null) => {
+    if (!inst || inst.isDisposed()) return;
+    const slug = (title || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chart';
+    const a = document.createElement('a');
+    a.href = inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: isDark ? '#111113' : '#ffffff' });
+    a.download = `${slug}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, [isDark]);
 
   if (isStreaming) {
     return (
@@ -222,43 +244,61 @@ export const EChartsRenderer = memo(function EChartsRenderer({
     <>
       <div
         className={cn(
-          "relative rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#111113] overflow-hidden",
-          isViewer ? "h-full flex flex-col p-2" : "my-3 p-2 shadow-xs",
+          "rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#111113] overflow-hidden",
+          isViewer ? "h-full flex flex-col" : "my-3 shadow-xs",
           className
         )}
       >
-        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setDecal((v) => !v)}
-            aria-pressed={decal}
-            title="Toggle Decal Pattern"
-            className={cn(
-              "p-1 rounded transition-colors cursor-pointer",
-              decal ? "bg-sky-500/15 text-sky-500" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-white/10"
+        <div className="flex items-center justify-between px-3 py-2 bg-zinc-50 dark:bg-white/[0.03] border-b border-[var(--border-subtle)] text-xs select-none gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <BarChart3 size={13} className="shrink-0 text-sky-500" />
+            <span className="font-semibold text-[12px] text-zinc-800 dark:text-zinc-200 truncate">{parsed.title}</span>
+            {parsed.subtitle && (
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate hidden sm:inline">· {parsed.subtitle}</span>
             )}
-          >
-            <Grid2x2 size={13} />
-          </button>
-          {!isViewer && (
+          </div>
+          <div className="flex items-center gap-1 shrink-0 text-zinc-500 dark:text-zinc-400">
             <button
               type="button"
-              onClick={() => setIsModalOpen(true)}
-              title="Expand Chart"
-              className="p-1 rounded text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              onClick={() => setDecal((v) => !v)}
+              aria-pressed={decal}
+              title="Toggle Decal Pattern"
+              className={cn(
+                "p-1 rounded transition-colors cursor-pointer",
+                decal ? "bg-sky-500/15 text-sky-500" : "hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-white/10"
+              )}
             >
-              <Maximize2 size={13} />
+              <Grid2x2 size={13} />
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => handleDownloadPng(parsed.title, inlineInstanceRef.current)}
+              title="Download PNG"
+              className="p-1 rounded hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <Download size={13} />
+            </button>
+            {!isViewer && (
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(true)}
+                title="Expand Chart"
+                className="p-1 rounded hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Maximize2 size={13} />
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className={cn(isViewer && "flex-1 min-h-0")}>
+        <div className={cn("px-2 py-2", isViewer && "flex-1 min-h-0")}>
           <EChartsSurface
             option={parsed.option}
             height={isViewer ? '100%' : parsed.heightPx}
             isDark={isDark}
             alwaysVisible={isViewer}
             onError={setRenderError}
+            onInstance={setInlineRef}
           />
         </div>
       </div>
@@ -272,23 +312,54 @@ export const EChartsRenderer = memo(function EChartsRenderer({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-5xl rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111113] p-4 shadow-2xl"
+            className="relative w-full max-w-5xl rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111113] shadow-2xl overflow-hidden"
           >
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(false)}
-              title="Close (Esc)"
-              className="absolute top-3 right-3 z-20 p-1 rounded-md text-zinc-500 hover:text-foreground hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              <X size={16} />
-            </button>
-            <EChartsSurface
-              option={modalParsed.option}
-              height="70vh"
-              isDark={isDark}
-              alwaysVisible={true}
-              onError={setRenderError}
-            />
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 text-xs select-none gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-semibold text-foreground truncate">{modalParsed.title}</span>
+                {modalParsed.subtitle && <span className="text-muted-foreground truncate">· {modalParsed.subtitle}</span>}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 text-zinc-500 dark:text-zinc-400">
+                <button
+                  type="button"
+                  onClick={() => setDecal((v) => !v)}
+                  aria-pressed={decal}
+                  className={cn(
+                    "px-2 py-1 rounded border text-[11px] flex items-center gap-1 cursor-pointer",
+                    decal ? "border-sky-500/40 bg-sky-500/15 text-sky-500" : "border-zinc-200 dark:border-zinc-700 hover:text-foreground"
+                  )}
+                >
+                  <Grid2x2 size={12} />
+                  <span>Decal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPng(modalParsed.title, modalInstanceRef.current)}
+                  className="px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 text-[11px] flex items-center gap-1 hover:text-foreground cursor-pointer"
+                >
+                  <Download size={12} />
+                  <span>PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  title="Close (Esc)"
+                  className="p-1 rounded-md hover:text-foreground hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="p-4">
+              <EChartsSurface
+                option={modalParsed.option}
+                height="68vh"
+                isDark={isDark}
+                alwaysVisible={true}
+                onError={setRenderError}
+                onInstance={setModalRef}
+              />
+            </div>
           </div>
         </div>,
         document.body
