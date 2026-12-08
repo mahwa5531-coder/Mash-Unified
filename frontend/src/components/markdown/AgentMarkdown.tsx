@@ -1,88 +1,19 @@
 "use client";
 
 import React, { memo } from 'react';
-import katex from 'katex';
 import { Streamdown, defaultRehypePlugins } from 'streamdown';
-import { createMathPlugin } from '@streamdown/math';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
 import type { LightboxImageData } from '@/features/chat/components/messages/ImageLightboxModal';
 import { useAgentMarkdownComponents } from './useAgentMarkdownComponents';
 import { escapeCurrencyInMarkdown } from '@/features/chat/components/messages/proseHelpers';
-import MermaidRenderer from '@/components/renderers/MermaidRenderer';
-import CodeBlock from '@/components/renderers/CodeBlock';
+import { STREAMDOWN_PLUGINS } from './streamdownPlugins';
 
 /**
  * AgentMarkdown — unified markdown renderer powered directly by Streamdown.
- * Uses native MASH CodeBlock component for syntax highlighting & line count,
- * official @streamdown/math for KaTeX equations, and custom Pele MermaidRenderer.
- * Code blocks never truncate or collapse; codeBlockMaxHeight={0} enforces full view.
+ * Custom block plugins (CodeBlock, KaTeX, Mermaid, ECharts) live in streamdownPlugins.tsx
+ * so this shell stays focused strictly on Markdown parsing and sanitization.
  */
-
-// Official math plugin with single-dollar inline math ($...$) support
-const mathPlugin = createMathPlugin({ singleDollarTextMath: true });
-
-// Fenced ```latex / ```math / ```katex blocks render as display math
-const LATEX_LANGUAGES = ['latex', 'math', 'katex'];
-
-function LatexBlock({ code: source, isIncomplete }: { code: string; isIncomplete?: boolean }) {
-  if (isIncomplete) {
-    return (
-      <div className="my-2.5 p-3 font-mono text-xs text-zinc-500 dark:text-zinc-400 overflow-x-auto select-text whitespace-pre">
-        {source}
-      </div>
-    );
-  }
-  let html: string | null = null;
-  let isError = false;
-  try {
-    html = katex.renderToString(source, { displayMode: true, throwOnError: false, strict: false });
-    if (html && html.includes('katex-error')) {
-      isError = true;
-    }
-  } catch {
-    html = null;
-  }
-  if (!html || isError) {
-    return (
-      <div className="font-mono text-xs text-rose-400 my-2 select-text p-2 rounded bg-rose-500/10 border border-rose-500/20 whitespace-pre-wrap">
-        {source}
-      </div>
-    );
-  }
-  return (
-    <div
-      className="my-2.5 overflow-x-auto select-text custom-scrollbar py-2 text-center"
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
-}
-
-// Custom renderer for Mermaid diagrams — Pele engine with clean inline look & interactive foreground modal zoom
-function MermaidBlock({ code: chart, isIncomplete }: { code: string; isIncomplete?: boolean }) {
-  return <MermaidRenderer chart={chart} isStreaming={isIncomplete} />;
-}
-
-// Custom renderer for Code blocks — MASH native CodeBlock with header bar, line count, and copy
-function StreamdownCodeBlock({ code, language, isIncomplete }: { code: string; language: string; isIncomplete?: boolean }) {
-  return <CodeBlock language={language || 'code'} code={code} isStreaming={isIncomplete} />;
-}
-
-// Proxy matches all languages except mermaid and latex, routing them cleanly to CodeBlock
-const allOtherLanguages = new Proxy([] as string[], {
-  get(target, prop) {
-    if (prop === 'includes') {
-      return (lang: string) => {
-        if (!lang) return true;
-        const l = String(lang).toLowerCase().trim();
-        if (l === 'mermaid') return false;
-        if (LATEX_LANGUAGES.includes(l)) return false;
-        return true;
-      };
-    }
-    return Reflect.get(target, prop);
-  }
-});
 
 // Remark plugin ensuring code blocks without explicit language get default 'text' lang
 const ensureCodeLanguagePlugin = () => (tree: any) => {
@@ -110,16 +41,6 @@ export interface AgentMarkdownProps {
   onImageClick?: (img: LightboxImageData) => void;
   className?: string;
 }
-
-// Module-level stable references so Streamdown block memoization never invalidates
-const STREAMDOWN_PLUGINS = {
-  math: mathPlugin,
-  renderers: [
-    { component: LatexBlock, language: LATEX_LANGUAGES },
-    { component: MermaidBlock, language: 'mermaid' },
-    { component: StreamdownCodeBlock, language: allOtherLanguages },
-  ],
-};
 
 const STREAMDOWN_REMARK_PLUGINS = [remarkGfm, ensureCodeLanguagePlugin];
 const STREAMDOWN_CONTROLS = { code: { copy: true } };

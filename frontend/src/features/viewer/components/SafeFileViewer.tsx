@@ -9,6 +9,7 @@ import { ImageViewer } from './renderers/ImageViewer';
 import { PdfViewer } from './renderers/PdfViewer';
 import { FileViewerNotice } from './renderers/FileViewerNotice';
 import { ExcelViewerCard } from './renderers/ExcelViewerCard';
+import { EChartsViewerCard } from './renderers/EChartsViewerCard';
 import { AgentMarkdown } from '@/components/markdown/AgentMarkdown';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { fastFormatJsonLine } from '@/features/viewer/utils/fastJsonFormatter';
@@ -98,6 +99,7 @@ export default function SafeFileViewer({
   const cleanName = rawPath.split('#')[0].split('?')[0].toLowerCase();
   const isImage = /\.(png|jpg|jpeg|svg|gif|webp|ico|bmp)$/.test(cleanName);
   const isMarkdown = /\.md$/i.test(cleanName);
+  const isECharts = /\.echarts\.json$/i.test(cleanName);
   const isBinaryExcel = /\.(xlsx|xls|xlsm|xltx|xltm|xlsb|ods)$/i.test(cleanName);
   const isPdf = /\.pdf$/i.test(cleanName);
   const isUnsupported = /\.(docx|doc|pptx|ppt|zip|tar|gz|7z|rar|exe|bin|iso|dmg|dll|so|dylib|db|sqlite|sqlite3)$/i.test(cleanName);
@@ -240,7 +242,20 @@ export default function SafeFileViewer({
       )}
 
       {/* Content Body */}
-      {isMarkdown && viewMode === 'preview' ? (
+      {isECharts && viewMode === 'preview' ? (
+        <div className="flex-1 overflow-hidden bg-[var(--bg-app)]">
+          <ErrorBoundary
+            scope="echarts-viewer"
+            fallback={
+              <pre className="p-5 font-mono text-[12.5px] leading-relaxed whitespace-pre overflow-auto select-text bg-[var(--bg-app)]">
+                {displayedContent}
+              </pre>
+            }
+          >
+            <EChartsViewerCard content={content || ''} />
+          </ErrorBoundary>
+        </div>
+      ) : isMarkdown && viewMode === 'preview' ? (
         <div className="flex-1 overflow-auto custom-scrollbar min-h-full bg-[var(--bg-app)] text-zinc-900 dark:text-zinc-100">
           <ErrorBoundary
             scope="markdown-viewer"

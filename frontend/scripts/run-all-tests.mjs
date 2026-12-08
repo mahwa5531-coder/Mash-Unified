@@ -25,6 +25,7 @@ const testSuites = [
   { name: 'Multi-Tab Concurrency', cmd: 'npx', args: ['tsx', '--tsconfig', 'tsconfig.json', 'tests/test_multi_tab_concurrency.ts'] },
   { name: 'Fuzz Viewer Tabs & Cache', cmd: 'npx', args: ['tsx', '--tsconfig', 'tsconfig.json', 'tests/fuzz_viewer_tabs_and_cache.ts'] },
   { name: 'Virtuoso Chat Contracts', cmd: 'npx', args: ['tsx', '--tsconfig', 'tsconfig.json', 'tests/test_virtuoso_chat_contracts.ts'] },
+  { name: 'ECharts Resilience & Modularity', cmd: 'npx', args: ['tsx', '--tsconfig', 'tsconfig.json', 'tests/test_echarts_resilience.ts'] },
   { name: 'Project Scope Selector', cmd: 'node', args: ['tests/test_project_scope_selector.mjs'] },
   { name: 'Electron PDF Wiring', cmd: 'node', args: ['tests/test_electron_pdf_wiring.mjs'] },
   { name: 'Frontend Complete Matrix', cmd: 'npx', args: ['tsx', '--tsconfig', 'tsconfig.json', 'tests/test_frontend_complete_matrix.ts'] },
