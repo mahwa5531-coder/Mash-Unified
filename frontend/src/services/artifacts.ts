@@ -88,3 +88,29 @@ export async function fetchSessionArtifactsData(sessionId: string): Promise<Sess
   }
 }
 
+export interface WorkspaceTreeEntry {
+  name: string;
+  rel_path: string;
+  path: string;
+  type: 'directory' | 'file';
+  size?: number;
+}
+
+export async function fetchWorkspaceTree(
+  sessionId: string,
+  relPath: string = '',
+): Promise<{ entries: WorkspaceTreeEntry[]; truncated: boolean }> {
+  try {
+    const qs = new URLSearchParams({ session_id: sessionId, rel_path: relPath });
+    const res = await safeFetch(`${BASE_URL}/files/tree?${qs.toString()}`);
+    if (!res.ok) return { entries: [], truncated: false };
+    const data = await res.json();
+    return {
+      entries: Array.isArray(data.entries) ? data.entries : [],
+      truncated: Boolean(data.truncated),
+    };
+  } catch {
+    return { entries: [], truncated: false };
+  }
+}
+

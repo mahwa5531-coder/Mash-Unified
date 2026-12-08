@@ -39,6 +39,8 @@ export function parseAttachmentRefs(rawContent?: string, sessionId?: string | nu
     const nameMatch = attrStr.match(/name=["']([^"']+)["']/i);
     const sizeMatch = attrStr.match(/size=["']([^"']+)["']/i);
     const kindMatch = attrStr.match(/kind=["']([^"']+)["']/i);
+    const isInline = /inline=["']true["']/i.test(attrStr);
+    if (isInline) continue;
 
     const cleanPath = normalizePath(rawPath, false);
     const basename = cleanPath.split(/[/\\]/).pop() || 'file';

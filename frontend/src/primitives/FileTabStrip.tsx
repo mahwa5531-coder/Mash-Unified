@@ -69,7 +69,7 @@ export function FileTabStrip({
         className
       )}
     >
-      {/* Left: Audit Workspaces Button Only (Custom Executive Logo) */}
+      {/* Left: Audit Workspaces / Files Button */}
       <div className="flex items-center shrink-0 mr-1.5">
         {leftAction !== undefined ? leftAction : (
           onToggleExplorer && (
@@ -77,15 +77,16 @@ export function FileTabStrip({
               type="button"
               onClick={onToggleExplorer}
               className={cn(
-                "p-1.5 rounded-md transition-colors cursor-pointer bg-transparent hover:bg-transparent outline-none",
+                "flex items-center gap-1.5 h-6 px-2 rounded-md text-[11.5px] transition-colors cursor-pointer outline-none",
                 isExplorerMode
-                  ? "text-zinc-900 dark:text-zinc-100 font-semibold"
-                  : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                  ? "bg-zinc-200/80 dark:bg-white/[0.1] text-zinc-900 dark:text-zinc-100 font-medium"
+                  : "text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-white/[0.07]"
               )}
-              title="Audit Workspaces"
-              aria-label="Audit Workspaces"
+              title={isExplorerMode ? "Workspace files" : "Back to workspace files"}
+              aria-label={isExplorerMode ? "Workspace files" : "Back to workspace files"}
             >
-              <AuditWorkspacesLogo size={14} />
+              <AuditWorkspacesLogo size={13} />
+              <span>Files</span>
             </button>
           )
         )}

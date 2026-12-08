@@ -376,8 +376,10 @@ export function useAgentMarkdownComponents({
         return <FilePill path={filePath} label={display} onOpenFile={onOpenFile} />;
       }
 
-      if (!isExternal && isDirectoryPath(href)) {
-        return <PathPill path={href} />;
+      if (!isExternal && (isDirectoryPath(href) || (href.endsWith('/') && !isFullFile))) {
+        const rawLabel = extractChildText(children);
+        const cleanDir = href.replace(/\/+$/, '');
+        return <FilePill path={cleanDir} label={rawLabel || cleanDir.split(/[/\\]/).pop() || cleanDir} isFolder={true} isClickable={false} />;
       }
 
       return (

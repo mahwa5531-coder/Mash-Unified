@@ -50,9 +50,10 @@ export function useRightSidebarController({
   const [openSections, setOpenSections] = useState({
     deliverables: true,
     workingPapers: true,
+    workspaceFiles: true,
   });
 
-  const toggleSection = (key: 'deliverables' | 'workingPapers') => {
+  const toggleSection = (key: 'deliverables' | 'workingPapers' | 'workspaceFiles') => {
     setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -222,6 +223,7 @@ export function useRightSidebarController({
 
   const bodyNode = !enabled ? null : viewMode === 'explorer' ? (
     <ExplorerPanel
+      sessionId={sessionId}
       artifactsData={artifactsData}
       openSections={openSections}
       toggleSection={toggleSection}

@@ -156,6 +156,66 @@ async def list_artifacts(
     }
 
 
+_IGNORED_TREE_DIRS = frozenset({"Audit_Deliverables", "node_modules", "__pycache__", "venv"})
+
+
+@router.get("/files/tree")
+async def list_workspace_tree(
+    session_id: str,
+    engine: DatabaseEngineDep,
+    rel_path: str = Query("", description="Relative subdirectory inside workspace"),
+):
+    """List one directory level of the session's client workspace (lazy-loaded)."""
+    try:
+        validate_safe_id(session_id, "session_id")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    eng = _get_engine(engine)
+    session = await eng.find_first(SessionModel, filters=ComparisonFilter.eq("session_id", session_id)) if eng else None
+    ws = await resolve_session_workspace(eng, session_id) if session else None
+    if not ws or not ws.is_dir() or ws == APP_WORKSPACE_ROOT:
+        return {"entries": [], "truncated": False}
+
+    ws_root = ws.resolve()
+    clean_rel = normalize_local_path(rel_path).lstrip("/")
+    target = (ws_root / clean_rel).resolve() if clean_rel else ws_root
+    if not target.is_relative_to(ws_root):
+        raise HTTPException(status_code=403, detail="Access outside workspace directory is forbidden")
+    if not target.is_dir():
+        return {"entries": [], "truncated": False}
+
+    dirs: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
+    try:
+        with os.scandir(target) as it:
+            for entry in it:
+                if entry.name.startswith("."):
+                    continue
+                is_dir = entry.is_dir(follow_symlinks=False)
+                if is_dir and not clean_rel and entry.name in _IGNORED_TREE_DIRS:
+                    continue
+                if is_dir and entry.name in ("node_modules", "__pycache__", "venv"):
+                    continue
+                entry_rel = f"{clean_rel}/{entry.name}" if clean_rel else entry.name
+                entry_abs = str(Path(entry.path).resolve()).replace("\\", "/")
+                if is_dir:
+                    dirs.append({"name": entry.name, "rel_path": entry_rel, "path": entry_abs, "type": "directory"})
+                elif entry.is_file(follow_symlinks=False):
+                    st = entry.stat()
+                    files.append({"name": entry.name, "rel_path": entry_rel, "path": entry_abs, "type": "file", "size": st.st_size})
+    except Exception as e:
+        logger.debug(f"Error scanning workspace tree {target}: {e}")
+        return {"entries": [], "truncated": False}
+
+    dirs.sort(key=lambda x: x["name"].lower())
+    files.sort(key=lambda x: x["name"].lower())
+    combined = dirs + files
+    # ponytail: cap single-directory listing at 300 entries to prevent huge folder stalls
+    truncated = len(combined) > 300
+    return {"entries": combined[:300], "truncated": truncated}
+
+
 @router.api_route("/files/content", methods=["GET", "HEAD"])
 async def get_file_content(
     path: str,

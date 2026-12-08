@@ -135,7 +135,7 @@ const UserMessage = memo(function UserMessage({
           )}
 
           {cleanText ? (
-            cleanText.includes('> [!') || cleanText.includes('```') ? (
+            cleanText.includes('> [!') || cleanText.includes('```') || /\[[^\]]+\]\([^)]+\)/.test(cleanText) ? (
               <div 
                 ref={textRef}
                 className={cn(

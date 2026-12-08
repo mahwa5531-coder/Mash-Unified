@@ -10,6 +10,7 @@ export interface FilePillProps extends React.ButtonHTMLAttributes<HTMLButtonElem
   path: string;
   label?: string;
   line?: number | string;
+  isFolder?: boolean;
   isClickable?: boolean;
   onOpenFile?: (path: string) => void;
   /** Optional callback to close / remove the file pill (swaps logo with [X] in same left slot on hover) */
@@ -20,6 +21,7 @@ export function FilePill({
   path,
   label,
   line,
+  isFolder = false,
   isClickable: propIsClickable,
   onOpenFile,
   onClose,
@@ -94,7 +96,7 @@ export function FilePill({
               "flex items-center justify-center shrink-0 transition-opacity duration-100",
               onClose ? "group-hover:opacity-0 group-hover:pointer-events-none" : ""
             )}>
-              <FileIcon filename={filePathOnly} size={13.5} className="shrink-0 group-hover:scale-105 transition-transform" />
+              <FileIcon filename={filePathOnly} size={13.5} isFolder={isFolder} className="shrink-0 group-hover:scale-105 transition-transform" />
             </span>
           )}
 
