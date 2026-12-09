@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Copy, Check } from 'lucide-react';
+import { Copy, Check, Loader2 } from 'lucide-react';
 import { fetchAuthMe, AuthUser } from '@/services/auth';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { MashBrandIcon } from '@/primitives/MashBrandIcon';
@@ -13,15 +13,20 @@ export interface DesktopSignInViewProps {
 }
 
 export default function DesktopSignInView({ onAuthSuccess, className }: DesktopSignInViewProps) {
+  const [isLaunching, setIsLaunching] = useState(false);
   const [isAuthorizing, setIsAuthorizing] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
   const copyTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const launchInFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
   const didNotifySuccessRef = useRef(false);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
@@ -109,20 +114,33 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
     return null;
   }, []);
 
-  const handleLaunchGoogleAuth = async () => {
+  const launchBrowserAuth = async (reuse: boolean) => {
+    if (launchInFlightRef.current) return;
+    launchInFlightRef.current = true;
     setAuthError(null);
     setCopiedLink(false);
-    const oauthUrl = await resolveGoogleOAuthUrl(false);
-    if (!oauthUrl) return;
-
+    setIsLaunching(true);
     try {
-      window.open(oauthUrl, '_blank');
-    } catch (err) {
-      console.warn("Failed to open browser:", err);
-    }
+      const oauthUrl = await resolveGoogleOAuthUrl(reuse);
+      if (!oauthUrl || !isMountedRef.current) return;
 
-    setIsAuthorizing(true);
+      try {
+        window.open(oauthUrl, '_blank');
+      } catch (err) {
+        console.warn("Failed to open browser:", err);
+      }
+
+      setIsAuthorizing(true);
+    } finally {
+      launchInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setIsLaunching(false);
+      }
+    }
   };
+
+  const handleLaunchGoogleAuth = () => launchBrowserAuth(false);
+  const handleReopenBrowser = () => launchBrowserAuth(true);
 
   const handleCopySignInLink = async () => {
     setAuthError(null);
@@ -140,6 +158,8 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
   };
 
   const handleCancelSignIn = () => {
+    launchInFlightRef.current = false;
+    setIsLaunching(false);
     stopPolling();
     setCopiedLink(false);
     setAuthError(null);
@@ -177,36 +197,53 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
               key="google-signin-btn"
               type="button"
               onClick={handleLaunchGoogleAuth}
-              className="w-full h-11 rounded-full bg-white hover:bg-slate-50 border border-slate-300 dark:border-transparent dark:bg-zinc-100 dark:hover:bg-white text-slate-900 dark:text-zinc-950 text-[13px] font-medium transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-sm active:scale-[0.99]"
+              disabled={isLaunching}
+              aria-busy={isLaunching}
+              className="w-full h-11 rounded-full bg-white hover:bg-slate-50 border border-slate-300 dark:border-transparent dark:bg-zinc-100 dark:hover:bg-white text-slate-900 dark:text-zinc-950 text-[13px] font-medium transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-75 disabled:cursor-wait shadow-sm active:scale-[0.99]"
             >
-              {/* Google 4-Color G icon */}
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                />
-              </svg>
-              <span>Continue with Google</span>
+              {isLaunching ? (
+                <>
+                  <Loader2 size={15} className="animate-spin text-slate-700 dark:text-zinc-900 shrink-0" />
+                  <span>Opening browser...</span>
+                </>
+              ) : (
+                <>
+                  {/* Google 4-Color G icon */}
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                    />
+                  </svg>
+                  <span>Continue with Google</span>
+                </>
+              )}
             </button>
           </>
         ) : (
           /* STATE 2: WAITING FOR BROWSER SIGN-IN */
           <>
-            <p className="text-[13px] text-slate-600 dark:text-zinc-400 mb-5">
-              Continue signing in with your browser
-            </p>
+            <div className="mb-5 flex flex-col items-center gap-1.5" role="status" aria-live="polite">
+              <div className="inline-flex items-center gap-2 text-[13px] font-medium text-slate-800 dark:text-zinc-200">
+                <Loader2 size={15} className="animate-spin text-slate-600 dark:text-zinc-300 shrink-0" />
+                <span>Waiting for browser sign-in...</span>
+              </div>
+              <p className="text-[12px] text-slate-500 dark:text-zinc-400">
+                Complete Google sign-in in your browser, then return here.
+              </p>
+            </div>
 
             <button
               key="cancel-signin-btn"
@@ -217,15 +254,24 @@ export default function DesktopSignInView({ onAuthSuccess, className }: DesktopS
               Cancel sign-in
             </button>
 
-            <div className="mt-5 flex items-center justify-center gap-2 text-[12px] text-slate-500 dark:text-zinc-500">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[12px] text-slate-500 dark:text-zinc-500">
               <span>Browser didn&apos;t open?</span>
               <button
                 type="button"
-                onClick={handleCopySignInLink}
-                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-950 dark:text-zinc-300 dark:hover:text-white font-medium transition-colors cursor-pointer"
+                onClick={handleReopenBrowser}
+                disabled={isLaunching}
+                className="inline-flex items-center gap-1 text-slate-700 hover:text-slate-950 dark:text-zinc-300 dark:hover:text-white font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
-                <Copy size={13} className="shrink-0" />
-                <span>Copy sign-in link</span>
+                <span>{isLaunching ? 'Opening...' : 'Open again'}</span>
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={handleCopySignInLink}
+                className="inline-flex items-center gap-1 text-slate-700 hover:text-slate-950 dark:text-zinc-300 dark:hover:text-white font-medium transition-colors cursor-pointer"
+              >
+                <Copy size={12} className="shrink-0" />
+                <span>Copy link</span>
               </button>
             </div>
           </>
