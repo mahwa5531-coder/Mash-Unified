@@ -219,7 +219,7 @@ async function runMockLLMDesktopE2E() {
 
   const app = await electron.launch({
     executablePath: appPath,
-    args: [`--user-data-dir=${tmpUserData}`, 'mash://auth/callback?code=mcode_e2e_test'],
+    args: [`--user-data-dir=${tmpUserData}`, 'ledgervouch://auth/callback?code=mcode_e2e_test'],
     env: launchEnv,
     timeout: 45000,
   });
@@ -233,7 +233,7 @@ async function runMockLLMDesktopE2E() {
     console.log('[OK] OAuth desktop exchange + DPAPI vault initialized in isolated MASH_HOME.');
 
     // Reload once if the Sign-In view finished mounting before mcode exchange completed.
-    const textarea = window.locator('textarea').first();
+    const textarea = window.getByRole('textbox', { name: 'Audit prompt input' }).first();
     try {
       await textarea.waitFor({ state: 'visible', timeout: 5000 });
     } catch (_) {
