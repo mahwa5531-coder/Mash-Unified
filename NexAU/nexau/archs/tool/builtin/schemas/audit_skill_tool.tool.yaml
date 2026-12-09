@@ -33,7 +33,7 @@ input_schema:
       description: "The audit knowledge action to perform."
     skill_name:
       type: string
-      description: "Slug of the audit skill to retrieve (e.g. '01_materiality_determination_sa_320')."
+      description: "Slug of the audit skill to retrieve (e.g. 'materiality-determination', 'gst-testing')."
     query:
       type: string
       description: "Required when action is 'search_skills'. Search term or keywords."

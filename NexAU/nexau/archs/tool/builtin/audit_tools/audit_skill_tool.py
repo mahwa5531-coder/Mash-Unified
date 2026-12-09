@@ -108,7 +108,7 @@ def audit_skill_tool(
         )
         return {
             "content": guide_text,
-            "returnDisplay": "Loaded Statutory Audit Navigation Guide (73 Skills across 17 Domains)",
+            "returnDisplay": "Loaded Statutory Audit Navigation Guide (72 Skills across 17 Domains)",
         }
 
     # --------------------------------------------------------------------------
@@ -158,27 +158,34 @@ def audit_skill_tool(
                 "returnDisplay": "Error: Missing search query.",
             }
 
-        q_terms = [t.lower() for t in re.split(r"\s+", query.strip()) if len(t) > 2]
+        _stop = {"of", "in", "to", "for", "on", "or", "and", "the", "vs", "by", "is", "an", "as", "at"}
+        q_terms = list(dict.fromkeys(
+            t for t in re.findall(r"[a-z0-9]{2,}(?:-[a-z0-9]+)*", query.lower()) if t not in _stop
+        )) or [query.strip().lower()]
         matches: list[dict[str, Any]] = []
 
         seen_files = set()
-        for slug, file_path in skills_index.items():
+        for file_path in skills_index.values():
             if file_path in seen_files:
                 continue
             seen_files.add(file_path)
 
+            slug_lower = file_path.stem.lower()
+            domain_lower = file_path.parent.name.lower()
             text = file_path.read_text(encoding="utf-8", errors="replace").lower()
             score = 0
             for term in q_terms:
-                if term in slug:
-                    score += 10
-                score += text.count(term)
+                freq = text.count(term)
+                in_slug = term in slug_lower
+                in_domain = term in domain_lower
+                if in_slug or in_domain or freq > 0:
+                    # Distinct-term breadth + slug/domain priority prevent repeated generic words from burying exact matches.
+                    score += (20 if in_slug else (8 if in_domain else 0)) + 10 + min(freq, 5)
 
             if score > 0:
-                domain_name = file_path.parent.name
                 matches.append({
                     "skill_name": file_path.stem,
-                    "domain": domain_name,
+                    "domain": file_path.parent.name,
                     "score": score,
                 })
 
@@ -211,7 +218,7 @@ def audit_skill_tool(
                 "returnDisplay": "Error: Missing skill_name.",
             }
 
-        skill_clean = skill_name.strip().lower()
+        skill_clean = Path(skill_name.strip().replace("\\", "/")).stem.lower()
         matched_file = skills_index.get(skill_clean) or skills_index.get(skill_clean.replace("-", "_"))
 
         if not matched_file or not matched_file.exists():
