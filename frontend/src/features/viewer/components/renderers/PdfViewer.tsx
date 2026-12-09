@@ -18,7 +18,7 @@ export function PdfViewer({ filename, path, sessionQuery = '' }: PdfViewerProps)
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const rawTarget = path || filename;
-  const pdfUrl = `${BASE_URL}/files/content?path=${encodeURIComponent(rawTarget)}${sessionQuery}#toolbar=1&navpanes=0`;
+  const pdfUrl = `${BASE_URL}/files/content?path=${encodeURIComponent(rawTarget)}${sessionQuery}#toolbar=0&navpanes=0&view=FitH`;
 
   useEffect(() => {
     let cancelled = false;
