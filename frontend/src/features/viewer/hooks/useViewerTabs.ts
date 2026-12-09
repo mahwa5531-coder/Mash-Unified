@@ -2,7 +2,15 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, MouseEvent as ReactMouseEvent } from 'react';
 import type { TabItem } from '../types';
-import { fetchFileContent, getFileContentFromCache, isFileTruncatedFromCache, invalidateFileCache } from '@/services/files';
+import {
+  fetchFileContent,
+  getCachedFileSignature,
+  getFileContentFromCache,
+  getRemoteFileSignature,
+  invalidateFileCache,
+  isFileTruncatedFromCache,
+  subscribeFocusRefresh,
+} from '@/services/files';
 import { deletedSessionIds } from '@/services/sessions';
 import { fetchTaskLog } from '@/services/tasks';
 import { normalizePath } from '@/utils/normalizePath';
@@ -493,6 +501,26 @@ export function useViewerTabs(sessionId?: string) {
       }
     }
   }, [activeTab?.id, activeTab?.path, activeTab?.type, sessionId]);
+
+  // Auto-refresh active text/CSV/Markdown tab on window focus if its on-disk ETag changed
+  useEffect(() => {
+    if (!activeTab || activeTab.type !== 'file' || !activeTab.path || viewMode !== 'editor') return;
+    const isBinaryHandledSeparately = /\.(pdf|xlsx?|xlsm|xltx|xltm|xlsb|ods|png|jpe?g|gif|webp|svg|ico|bmp)$/i.test(activeTab.path)
+      || UNSUPPORTED_DOC_REGEX.test(activeTab.path);
+    if (isBinaryHandledSeparately) return;
+
+    const cleanPath = activeTab.path.split('#')[0];
+    return subscribeFocusRefresh(async () => {
+      try {
+        const cachedSig = getCachedFileSignature(cleanPath, sessionId);
+        if (!cachedSig) return;
+        const remoteSig = await getRemoteFileSignature(cleanPath, sessionId, false);
+        if (remoteSig && remoteSig !== cachedSig) {
+          void retryTabContent(activeTab.id);
+        }
+      } catch {}
+    });
+  }, [activeTab, viewMode, sessionId, retryTabContent]);
 
   return {
     viewMode,

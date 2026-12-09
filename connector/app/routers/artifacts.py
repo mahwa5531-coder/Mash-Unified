@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from nexau.archs.session.models import SessionModel
 from nexau.archs.session.orm import ComparisonFilter
@@ -222,6 +222,7 @@ async def get_file_content(
     raw: bool = False,
     session_id: str | None = None,
     engine: DatabaseEngineDep = None,
+    response: Response = None,
 ):
     """Read and return file content or stream on local disk."""
     clean_path = normalize_local_path(path)
@@ -273,15 +274,20 @@ async def get_file_content(
     if is_dir:
         raise HTTPException(status_code=403, detail="Access denied: Path is a directory.")
 
+    st = p.stat()
+    if response is not None:
+        response.headers["ETag"] = f'"{st.st_mtime_ns}-{st.st_size}"'
+        response.headers["Cache-Control"] = "no-cache"
+
     ext = p.suffix.lower()
     if ext == ".pdf":
-        return FileResponse(p, media_type="application/pdf", content_disposition_type="inline")
+        return FileResponse(p, media_type="application/pdf", content_disposition_type="inline", headers={"Cache-Control": "no-cache"})
 
     if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg"):
-        return FileResponse(p, content_disposition_type="inline")
+        return FileResponse(p, content_disposition_type="inline", headers={"Cache-Control": "no-cache"})
 
     if raw or ext in (".docx", ".doc", ".pptx", ".ppt", ".zip", ".tar", ".gz", ".7z", ".rar", ".exe", ".bin", ".db", ".sqlite", ".sqlite3"):
-        return FileResponse(p, filename=p.name)
+        return FileResponse(p, filename=p.name, headers={"Cache-Control": "no-cache"})
 
     # Spreadsheets: lightweight descriptor; raw bytes parsed client-side in ExcelViewerCard
     if ext in (".xlsx", ".xls", ".xlsm", ".xltx", ".xltm", ".xlsb", ".ods"):
@@ -289,7 +295,7 @@ async def get_file_content(
 
     # Text, code, markdown, and CSV file reading with safe 10MB preview truncation
     try:
-        file_size = p.stat().st_size
+        file_size = st.st_size
         MAX_SAFE_PREVIEW_BYTES = 10_000_000
         if file_size > MAX_SAFE_PREVIEW_BYTES:
             with open(p, "rb") as f:

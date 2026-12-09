@@ -21,7 +21,7 @@ export function cleanAssistantContent(raw?: string): string {
 // strip internal mid-flight steering protocol envelopes from user prompt text
 export function cleanUserSteeringEnvelope(text?: string): string {
   if (!text || typeof text !== 'string') return '';
-  let cleaned = text;
+  let cleaned = text.replace(/<system_note>[\s\S]*?<\/system_note>\s*/gi, '');
   if (cleaned.includes('<USER_STEERING>') || cleaned.includes('[USER MID-FLIGHT INSTRUCTION]:') || cleaned.includes('</USER_STEERING>')) {
     const match = cleaned.match(/<USER_STEERING>[\s\S]*?(?:\[USER MID-FLIGHT INSTRUCTION\]:)?\s*([\s\S]*?)(?:\s*Adapt your current plan and respond to this instruction immediately\.?)?\s*<\/USER_STEERING>/i);
     if (match && match[1] && match[1].trim()) {

@@ -33,9 +33,112 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "normalize_project_id",
+    "collect_tracked_file_mtimes",
+    "format_external_file_changes_note",
     "ensure_project_and_context",
     "setup_sandbox_and_model",
 ]
+
+
+def collect_tracked_file_mtimes(context: dict[str, Any] | None) -> dict[str, int]:
+    """Snapshot st_mtime_ns for bounded session attachments and top-level workspace/deliverable files."""
+    if not isinstance(context, dict):
+        return {}
+    # ponytail: cap scan at 200 files across flat roots; upgrade path: OS file watcher if nested watch needed
+    MAX_TRACKED_FILES = 200
+    mtimes: dict[str, int] = {}
+
+    def _record_file(path_obj: Path) -> None:
+        if len(mtimes) >= MAX_TRACKED_FILES:
+            return
+        try:
+            st = path_obj.stat()
+            if path_obj.is_file():
+                mtimes[str(path_obj.resolve()).replace("\\", "/")] = st.st_mtime_ns
+        except OSError:
+            pass
+
+    work_dir = context.get("working_directory")
+    base_dir = Path(work_dir) if work_dir and work_dir != "No Repo" else None
+
+    for raw_att in context.get("attached_files") or []:
+        if not raw_att or not isinstance(raw_att, str):
+            continue
+        p = Path(raw_att)
+        if not p.is_absolute() and base_dir and base_dir.is_dir():
+            p = base_dir / p
+        _record_file(p)
+
+    scan_dirs: list[Path] = []
+    for raw_dir in (work_dir, context.get("brain_directory")):
+        if not raw_dir or raw_dir == "No Repo":
+            continue
+        d = Path(raw_dir)
+        if d.is_dir():
+            scan_dirs.extend([d, d / "working_papers", d / "Audit_Deliverables"])
+
+    for d in scan_dirs:
+        if len(mtimes) >= MAX_TRACKED_FILES or not d.is_dir():
+            continue
+        try:
+            with os.scandir(d) as it:
+                for entry in it:
+                    if len(mtimes) >= MAX_TRACKED_FILES:
+                        break
+                    if entry.name.startswith((".", "~$")):
+                        continue
+                    if entry.is_file(follow_symlinks=False):
+                        _record_file(Path(entry.path))
+        except OSError:
+            pass
+    return mtimes
+
+
+def _apply_brain_dirs(resolved_context: dict[str, Any], sid: str, project_id: str | None) -> Path:
+    brain_path = scaffold_session_storage(sid, project_id)
+    resolved_context.update({
+        "brain_directory": str(brain_path),
+        "working_papers_directory": str(brain_path / "working_papers"),
+        "scratch_directory": str(brain_path / "scratch"),
+        "cache_directory": str(brain_path / "cache"),
+        "session_id": sid,
+    })
+    return brain_path
+
+
+def _extract_attached_files(resolved_context: dict[str, Any]) -> list[str]:
+    raw_msg = resolved_context.get("_raw_message") or ""
+    files = list(resolved_context.get("attached_files") or [])
+    for m in re.finditer(r'<file\s+[^>]*path=["\']([^"\']+)["\']', raw_msg, re.I):
+        files.append(m.group(1).strip())
+    for m in re.finditer(r'\[Attached (?:file|files):\s*([^\]]+)\]', raw_msg, re.I):
+        files.append(m.group(1).strip().rstrip(']"\''))
+    return list(dict.fromkeys(f for f in files if f))
+
+
+def _restore_workspace_fields(target: dict[str, Any], stored: dict[str, Any]) -> None:
+    if not (stored.get("workspace_uri") and stored.get("workspace_uri") != "No Repo"):
+        return
+    if target.get("workspace_uri") in ("No Repo", None, ""):
+        target["workspace_uri"] = stored["workspace_uri"]
+    if target.get("working_directory") in ("No Repo", None, ""):
+        target["working_directory"] = stored.get("working_directory", stored["workspace_uri"])
+    if not target.get("project_id") and stored.get("project_id"):
+        target["project_id"] = stored["project_id"]
+    if not target.get("section") and stored.get("section"):
+        target["section"] = stored["section"]
+
+
+def format_external_file_changes_note(changed_paths: list[str]) -> str:
+    """Format a compact runtime note listing files modified externally since the previous turn."""
+    if not changed_paths:
+        return ""
+    shown = changed_paths[:8]
+    extra = f" (+{len(changed_paths) - 8} more)" if len(changed_paths) > 8 else ""
+    return (
+        "<system_note>Updated on disk externally since last turn "
+        f"(re-read directly before answering): {', '.join(shown)}{extra}</system_note>\n"
+    )
 
 
 def normalize_project_id(raw_id: Any) -> str | None:
@@ -62,22 +165,12 @@ async def ensure_project_and_context(
     """
     project_id = normalize_project_id(resolved_context.get("project_id"))
     resolved_context["project_id"] = project_id
-
-    # Scaffold brain/scratch dirs
-    brain_path = scaffold_session_storage(sid, project_id)
-    resolved_context.update({
-        "brain_directory": str(brain_path),
-        "working_papers_directory": str(brain_path / "working_papers"),
-        "scratch_directory": str(brain_path / "scratch"),
-        "cache_directory": str(brain_path / "cache"),
-        "session_id": sid,
-    })
+    _apply_brain_dirs(resolved_context, sid, project_id)
     if not resolved_context.get("working_directory"):
         resolved_context["working_directory"] = workspace_target
 
     is_proj = bool(workspace_target and workspace_target != "No Repo" and os.path.exists(workspace_target))
     resolved_context["is_project_session"] = is_proj
-
     if is_proj:
         try:
             scaffold_workspace_storage(workspace_target)
@@ -87,30 +180,17 @@ async def ensure_project_and_context(
     if not eng:
         return
 
-    # restore stored workspace binding if client passed degraded 'No Repo' / None (F-6, D5)
     existing_session = None
     try:
         existing_session = await eng.find_first(SessionModel, filters=ComparisonFilter.eq("session_id", sid))
         if existing_session and existing_session.context:
-            stored_ctx = existing_session.context
-            if stored_ctx.get("workspace_uri") and stored_ctx.get("workspace_uri") != "No Repo":
-                if resolved_context.get("workspace_uri") in ("No Repo", None, ""):
-                    resolved_context["workspace_uri"] = stored_ctx["workspace_uri"]
-                    workspace_target = stored_ctx["workspace_uri"]
-                if resolved_context.get("working_directory") in ("No Repo", None, ""):
-                    resolved_context["working_directory"] = stored_ctx.get("working_directory", stored_ctx["workspace_uri"])
-                if not resolved_context.get("project_id") and stored_ctx.get("project_id"):
-                    resolved_context["project_id"] = stored_ctx["project_id"]
-                    project_id = stored_ctx["project_id"]
-                    brain_path = scaffold_session_storage(sid, project_id)
-                    resolved_context.update({
-                        "brain_directory": str(brain_path),
-                        "working_papers_directory": str(brain_path / "working_papers"),
-                        "scratch_directory": str(brain_path / "scratch"),
-                        "cache_directory": str(brain_path / "cache"),
-                    })
-                if not resolved_context.get("section") and stored_ctx.get("section"):
-                    resolved_context["section"] = stored_ctx["section"]
+            prev_ws = resolved_context.get("workspace_uri")
+            _restore_workspace_fields(resolved_context, existing_session.context)
+            if resolved_context.get("workspace_uri") != prev_ws:
+                workspace_target = resolved_context["workspace_uri"]
+            if resolved_context.get("project_id") and resolved_context["project_id"] != project_id:
+                project_id = resolved_context["project_id"]
+                _apply_brain_dirs(resolved_context, sid, project_id)
     except Exception as e:
         logger.warning("Session pre-lookup error: %s", e)
 
@@ -135,63 +215,25 @@ async def ensure_project_and_context(
 
             if existing_proj:
                 project_id = existing_proj.id
-                brain_path = scaffold_session_storage(sid, project_id)
-                resolved_context.update({
-                    "project_id": project_id,
-                    "workspace_uri": existing_proj.local_folder_path or existing_proj.name,
-                    "working_directory": existing_proj.local_folder_path,
-                    "brain_directory": str(brain_path),
-                    "working_papers_directory": str(brain_path / "working_papers"),
-                    "scratch_directory": str(brain_path / "scratch"),
-                    "cache_directory": str(brain_path / "cache"),
-                })
+                resolved_context["project_id"] = project_id
+                resolved_context["workspace_uri"] = existing_proj.local_folder_path or existing_proj.name
+                resolved_context["working_directory"] = existing_proj.local_folder_path
+                _apply_brain_dirs(resolved_context, sid, project_id)
     except Exception as e:
         logger.warning("Project auto-create error: %s", e)
 
-    # NexAU's _get_or_create_session creates a bare SessionModel with no context.
-    # The sidebar needs title, workspace_uri, section, last_user_view_time etc.
-    # We pre-create/update the session with app-specific metadata so NexAU reuses it.
+    # Pre-create/update session metadata so NexAU reuses app-specific workspace, attachments, and file mtimes
     try:
-        session = existing_session or await eng.find_first(SessionModel, filters=ComparisonFilter.eq("session_id", sid))
+        session = existing_session
         now_utc = datetime.now(UTC)
         now_iso = now_utc.isoformat()
-        if session:
-            raw_msg = resolved_context.get("_raw_message") or ""
-            parsed_attachments = list(resolved_context.get("attached_files") or [])
-            for m in re.finditer(r'<file\s+[^>]*path=["\']([^"\']+)["\']', raw_msg, re.I):
-                parsed_attachments.append(m.group(1).strip())
-            for m in re.finditer(r'\[Attached (?:file|files):\s*([^\]]+)\]', raw_msg, re.I):
-                parsed_attachments.append(m.group(1).strip().rstrip(']"\''))
-            if parsed_attachments:
-                cur_ctx = dict(session.context or {})
-                existing_att = list(cur_ctx.get("attached_files") or [])
-                merged_att = list(dict.fromkeys(existing_att + parsed_attachments))
-                if merged_att != existing_att:
-                    cur_ctx["attached_files"] = merged_att
-                    session.context = cur_ctx
-                    await eng.update(session)
-                    from app.workspace import invalidate_roots_cache
-                    invalidate_roots_cache()
+        parsed_attachments = _extract_attached_files(resolved_context)
         if not session:
             clean_title = generate_clean_session_title(resolved_context.get("_raw_message", ""), sid)
-            title_val = (
-                resolved_context.get("title")
-                or resolved_context.get("custom_title")
-                or clean_title
-                or "New Conversation"
-            )
+            title_val = resolved_context.get("title") or resolved_context.get("custom_title") or clean_title or "New Conversation"
             resolved_context["title"] = resolved_context["custom_title"] = title_val
-            if "section" not in resolved_context:
-                resolved_context["section"] = "workspace" if workspace_target != "No Repo" else "conversation"
+            resolved_context.setdefault("section", "workspace" if workspace_target != "No Repo" else "conversation")
             resolved_context["last_user_view_time"] = now_iso
-
-            # extract attached files from user prompt or resolved context
-            raw_msg = resolved_context.get("_raw_message") or ""
-            parsed_attachments = list(resolved_context.get("attached_files") or [])
-            for m in re.finditer(r'<file\s+[^>]*path=["\']([^"\']+)["\']', raw_msg, re.I):
-                parsed_attachments.append(m.group(1).strip())
-            for m in re.finditer(r'\[Attached (?:file|files):\s*([^\]]+)\]', raw_msg, re.I):
-                parsed_attachments.append(m.group(1).strip().rstrip(']"\''))
 
             init_context = {
                 "title": title_val, "custom_title": title_val,
@@ -202,7 +244,8 @@ async def ensure_project_and_context(
                 "brain_directory": resolved_context["brain_directory"],
                 "scratch_directory": resolved_context["scratch_directory"],
                 "permission_mode": resolved_context.get("permission_mode", "default"),
-                "attached_files": list(dict.fromkeys(parsed_attachments)),
+                "attached_files": parsed_attachments,
+                "file_mtimes": collect_tracked_file_mtimes({**resolved_context, "attached_files": parsed_attachments}),
                 "updated_at": now_iso,
                 "last_user_view_time": now_iso,
             }
@@ -223,39 +266,43 @@ async def ensure_project_and_context(
         else:
             session.updated_at = now_utc
             ctx = dict(session.context or {})
+            if parsed_attachments:
+                existing_att = list(ctx.get("attached_files") or [])
+                merged_att = list(dict.fromkeys(existing_att + parsed_attachments))
+                if merged_att != existing_att:
+                    ctx["attached_files"] = merged_att
+                    from app.workspace import invalidate_roots_cache
+                    invalidate_roots_cache()
+
             ctx["updated_at"] = ctx["last_user_view_time"] = now_iso
             resolved_context["last_user_view_time"] = now_iso
 
-            is_placeholder = (
-                not ctx.get("title")
-                or ctx.get("title") in ("New Session", "New Conversation", "Untitled Session", "New Chat")
-                or str(ctx.get("title", "")).startswith("Session sess_")
-            )
-            if is_placeholder:
+            if not ctx.get("title") or ctx.get("title") in ("New Session", "New Conversation", "Untitled Session", "New Chat") or str(ctx.get("title", "")).startswith("Session sess_"):
                 clean_title = generate_clean_session_title(resolved_context.get("_raw_message", ""), sid)
                 if clean_title and clean_title not in ("New Conversation", "New Session", "Untitled Session"):
                     ctx["title"] = ctx["custom_title"] = clean_title
 
-            # Preserve existing custom/persisted title from session across turns (D5)
             title_val = ctx.get("custom_title") or ctx.get("title") or "New Conversation"
             resolved_context["title"] = resolved_context["custom_title"] = title_val
             ctx["permission_mode"] = resolved_context.get("permission_mode") or ctx.get("permission_mode") or "default"
-            # preserve valid workspace bindings against degraded incoming payloads (F-6, D5)
-            if ctx.get("workspace_uri") and ctx.get("workspace_uri") != "No Repo":
-                if resolved_context.get("workspace_uri") in ("No Repo", None, ""):
-                    resolved_context["workspace_uri"] = ctx["workspace_uri"]
-                if resolved_context.get("working_directory") in ("No Repo", None, ""):
-                    resolved_context["working_directory"] = ctx.get("working_directory", ctx["workspace_uri"])
-                if not resolved_context.get("project_id") and ctx.get("project_id"):
-                    resolved_context["project_id"] = ctx["project_id"]
-                if not resolved_context.get("section") and ctx.get("section"):
-                    resolved_context["section"] = ctx["section"]
+            _restore_workspace_fields(resolved_context, ctx)
+            for k, v in ctx.items():
+                if k != "file_mtimes":
+                    resolved_context.setdefault(k, v)
+
+            prev_mtimes = ctx.get("file_mtimes")
+            curr_mtimes = collect_tracked_file_mtimes({
+                "working_directory": resolved_context.get("working_directory"),
+                "brain_directory": resolved_context.get("brain_directory"),
+                "attached_files": ctx.get("attached_files") or resolved_context.get("attached_files") or [],
+            })
+            if isinstance(prev_mtimes, dict) and prev_mtimes:
+                changed_files = [p for p, mt in curr_mtimes.items() if p in prev_mtimes and prev_mtimes[p] != mt]
+                if changed_files:
+                    resolved_context["_externally_modified_files"] = changed_files
+            ctx["file_mtimes"] = curr_mtimes
             session.context = ctx
             await eng.update(session)
-
-            # Merge stored keys we don't already have
-            for k, v in ctx.items():
-                resolved_context.setdefault(k, v)
     except Exception as e:
         logger.warning("Session context enrichment error: %s", e)
 

@@ -36,7 +36,11 @@ from app.services.chat_permissions import (
     has_pending_undecided_tool_calls,
     init_session_permissions,
 )
-from app.services.chat_session_prep import setup_sandbox_and_model
+from app.services.chat_session_prep import (
+    collect_tracked_file_mtimes,
+    format_external_file_changes_note,
+    setup_sandbox_and_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +271,7 @@ async def generate_chat_sse_stream(
                         cur.updated_at = now
                         ctx = dict(cur.context or {})
                         ctx["updated_at"] = now.isoformat()
+                        ctx["file_mtimes"] = collect_tracked_file_mtimes(ctx)
                         cur.context = ctx
                         await eng.update(cur)
                 await asyncio.shield(_sync())
@@ -357,6 +362,10 @@ async def stream_chat_query(
         if ensure_context_fn:
             await ensure_context_fn(eng, user_id, sid, resolved_context, ws_target, sse_server=server)
         resolved_context.pop("_raw_message", None)
+        ext_modified = resolved_context.pop("_externally_modified_files", None)
+        effective_prompt = user_prompt
+        if effective_prompt and ext_modified:
+            effective_prompt = format_external_file_changes_note(ext_modified) + effective_prompt
 
         cfg = setup_sandbox_and_model(server._default_agent_config, resolved_context, live_token)
         mode = str(resolved_context.get("permission_mode") or "default").lower()
@@ -391,7 +400,7 @@ async def stream_chat_query(
                         break
                     await asyncio.sleep(0.05)
 
-        run_kwargs = {"message": user_prompt or [], "user_id": user_id, "agent_config": cfg, "session_id": sid, "context": resolved_context}
+        run_kwargs = {"message": effective_prompt or [], "user_id": user_id, "agent_config": cfg, "session_id": sid, "context": resolved_context}
         if payload.variables:
             run_kwargs["variables"] = payload.variables
         return build_shielded_chat_stream(request, server, run_kwargs, user_id, sid, sm=sm, eng=eng, client_request_id=req_id)

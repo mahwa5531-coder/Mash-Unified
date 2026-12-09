@@ -7,6 +7,7 @@ import { normalizePath } from '@/utils/normalizePath';
 export const MAX_FILE_CACHE_SIZE = 25;
 const fileContentMemoryCache = new Map<string, string>();
 const fileTruncationMemoryCache = new Map<string, boolean>();
+const fileEtagMemoryCache = new Map<string, string>();
 const inFlightFileFetches = new Map<string, Promise<string>>();
 
 export function makeCacheKey(filePath: string, sessionId?: string): string {
@@ -18,19 +19,61 @@ export function makeCacheKey(filePath: string, sessionId?: string): string {
   return clean;
 }
 
-export function cacheFileContent(cacheKey: string, content: string, isTruncated: boolean = false): void {
+export function cacheFileContent(cacheKey: string, content: string, isTruncated: boolean = false, etag?: string): void {
   if (fileContentMemoryCache.has(cacheKey)) {
     fileContentMemoryCache.delete(cacheKey);
     fileTruncationMemoryCache.delete(cacheKey);
+    fileEtagMemoryCache.delete(cacheKey);
   } else if (fileContentMemoryCache.size >= MAX_FILE_CACHE_SIZE) {
     const oldestKey = fileContentMemoryCache.keys().next().value;
     if (oldestKey) {
       fileContentMemoryCache.delete(oldestKey);
       fileTruncationMemoryCache.delete(oldestKey);
+      fileEtagMemoryCache.delete(oldestKey);
     }
   }
   fileContentMemoryCache.set(cacheKey, content);
   fileTruncationMemoryCache.set(cacheKey, isTruncated);
+  if (etag) fileEtagMemoryCache.set(cacheKey, etag);
+}
+
+export function getCachedFileSignature(filePath: string, sessionId?: string): string | undefined {
+  return fileEtagMemoryCache.get(makeCacheKey(filePath, sessionId));
+}
+
+export function extractResponseSignature(res: Response, fallbackLength?: number): string {
+  const etag = res.headers.get('etag');
+  if (etag) return etag;
+  const lastMod = res.headers.get('last-modified') || '';
+  const len = res.headers.get('content-length') || (fallbackLength !== undefined ? String(fallbackLength) : '');
+  return lastMod || len ? `${lastMod}:${len}` : '';
+}
+
+export async function getRemoteFileSignature(filePath: string, sessionId?: string, isRaw: boolean = false): Promise<string | null> {
+  const cleanKey = normalizePath(filePath);
+  const qs = sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : '';
+  const url = `${BASE_URL}/files/content?path=${encodeURIComponent(cleanKey)}${isRaw ? '&raw=true' : ''}${qs}`;
+  const res = await safeFetch(url, { method: 'HEAD', cache: 'no-store' });
+  if (!res.ok) return null;
+  const sig = extractResponseSignature(res);
+  return sig || null;
+}
+
+export function subscribeFocusRefresh(onFocus: () => void, delayMs: number = 250): () => void {
+  if (typeof window === 'undefined') return () => {};
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const trigger = () => {
+    if (document.hidden) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(onFocus, delayMs);
+  };
+  window.addEventListener('focus', trigger);
+  document.addEventListener('visibilitychange', trigger);
+  return () => {
+    if (timer) clearTimeout(timer);
+    window.removeEventListener('focus', trigger);
+    document.removeEventListener('visibilitychange', trigger);
+  };
 }
 
 export function getFileContentFromCache(filePath: string, sessionId?: string): string | undefined {
@@ -49,15 +92,18 @@ export function invalidateFileCache(filePath?: string, sessionId?: string): void
     const cleanKey = normalizePath(filePath);
     fileContentMemoryCache.delete(cacheKey);
     fileTruncationMemoryCache.delete(cacheKey);
+    fileEtagMemoryCache.delete(cacheKey);
     inFlightFileFetches.delete(cacheKey);
     if (cacheKey !== cleanKey) {
       fileContentMemoryCache.delete(cleanKey);
       fileTruncationMemoryCache.delete(cleanKey);
+      fileEtagMemoryCache.delete(cleanKey);
       inFlightFileFetches.delete(cleanKey);
     }
   } else {
     fileContentMemoryCache.clear();
     fileTruncationMemoryCache.clear();
+    fileEtagMemoryCache.clear();
     inFlightFileFetches.clear();
   }
 }
@@ -78,7 +124,7 @@ export async function fetchFileContent(filePath: string, sessionId?: string, byp
       const isCsv = /\.csv$/i.test(cleanKey);
       const qs = sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : '';
       const url = `${BASE_URL}/files/content?path=${encodeURIComponent(cleanKey)}${qs}${isCsv ? '&raw=true' : ''}`;
-      const res = await safeFetch(url);
+      const res = await safeFetch(url, { cache: 'no-store' });
       if (!res.ok) {
         try {
           const errData = await res.json();
@@ -94,20 +140,21 @@ export async function fetchFileContent(filePath: string, sessionId?: string, byp
         }
         return "Failed to load file content.";
       }
+      const sig = extractResponseSignature(res);
       if (isCsv) {
         const csvContent = await res.text();
-        cacheFileContent(cacheKey, csvContent);
+        cacheFileContent(cacheKey, csvContent, false, sig);
         return csvContent;
       }
       const isBinaryMedia = /\.(png|jpg|jpeg|svg|gif|webp|ico|bmp|pdf)$/i.test(cleanKey);
       if (isBinaryMedia) {
-        cacheFileContent(cacheKey, "");
+        cacheFileContent(cacheKey, "", false, sig);
         return "";
       }
       const data = await res.json();
       if (data.type === 'excel') {
         const serialized = JSON.stringify(data);
-        cacheFileContent(cacheKey, serialized);
+        cacheFileContent(cacheKey, serialized, false, sig);
         return serialized;
       }
       const content = data.content !== undefined ? data.content : "";
@@ -115,7 +162,7 @@ export async function fetchFileContent(filePath: string, sessionId?: string, byp
         return content || "File not found on local disk.";
       }
       const isTruncated = Boolean(data.is_truncated);
-      cacheFileContent(cacheKey, content, isTruncated);
+      cacheFileContent(cacheKey, content, isTruncated, sig);
       return content;
     } catch (err) {
       console.warn("Failed to fetch file content:", err);

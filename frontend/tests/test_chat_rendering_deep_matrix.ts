@@ -676,14 +676,26 @@ test('Sanitizer: Strips mid-flight steering envelope from user message', () => {
   const steeringMsg = `<USER_STEERING>[USER MID-FLIGHT INSTRUCTION]: Please filter for FY24 only Adapt your current plan and respond to this instruction immediately.</USER_STEERING>`;
   const clean = cleanUserSteeringEnvelope(steeringMsg);
   assert.equal(clean, 'Please filter for FY24 only');
+
+  const withNote = '<system_note>Updated on disk externally since last turn (re-read directly before answering): C:/Downloads/TB.xlsx</system_note>\nRecheck total';
+  assert.equal(cleanUserSteeringEnvelope(withNote), 'Recheck total');
+  assert.equal(cleanUserPromptForComposer(withNote), 'Recheck total');
 });
 
 test('Prose Helpers: Accurate classification of file paths, extensions, and line anchors', () => {
-  // Full file paths
+  // Full file paths (including rooted/workspace Windows paths with spaces)
   assert(isFullFilePath('C:\\audit\\fy24\\trial_balance.xlsx'));
   assert(isFullFilePath('/Users/rama/audit/report.pdf'));
+  assert(isFullFilePath('C:/Users/rama/Downloads/Basic balance sheet1.xlsx'));
+  assert(isFullFilePath('working_papers/Trial Balance FY26.xlsx'));
   assert(!isFullFilePath('just a regular sentence.txt'));
+  assert(!isFullFilePath('compare profit/loss ratio in file.xlsx'));
   assert(!isFullFilePath('node_modules/pkg/index.js'));
+
+  const proseNodes = processTextNodes('Check C:\\Users\\rama\\Downloads\\Basic balance sheet1.xlsx and C:\\Users\\rama\\Downloads\\t21_invoice.xlsx');
+  assert(Array.isArray(proseNodes), 'Prose with multiple spaced paths should produce element nodes');
+  const pillPaths = proseNodes.filter((n: any) => n?.props?.path).map((n: any) => n.props.path);
+  assert.deepEqual(pillPaths, ['C:/Users/rama/Downloads/Basic balance sheet1.xlsx', 'C:/Users/rama/Downloads/t21_invoice.xlsx']);
 
   // Standalone file extensions
   assert(isFileExtension('.xlsx'));

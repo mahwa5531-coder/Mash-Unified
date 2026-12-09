@@ -80,8 +80,9 @@ export function parseAttachmentRefs(rawContent?: string, sessionId?: string | nu
     attachments.push({ path: cleanPath, name, kind, previewUrl });
   }
 
-  // Clean prompt text from all attachment tags and prompts
+  // Clean prompt text from all attachment tags, runtime notes, and prompts
   const cleanText = text
+    .replace(/<system_note>[\s\S]*?<\/system_note>\s*/gi, '')
     .replace(/<attachments>[\s\S]*?<\/attachments>/gi, '')
     .replace(/<file\s+[^>]*\/?>/gi, '')
     .replace(legacyTagRegex, '')

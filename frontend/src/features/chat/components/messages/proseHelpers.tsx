@@ -67,8 +67,12 @@ export function isFullFilePath(raw: string): boolean {
   const clean = normalizePath(trimmed);
   if (/^https?:\/\//i.test(clean)) return false;
   if (clean.includes('/node_modules/') || clean.startsWith('node_modules/')) return false;
-  if (!clean || clean.includes(' ') || clean.includes('\n') || clean.includes('*') || clean.includes('?')) return false;
+  if (!clean || /[\r\n*?<>|"]/.test(clean)) return false;
   if (clean.endsWith('/') || clean.endsWith('\\')) return false;
+  if (clean.includes(' ')) {
+    const hasExplicitRootForSpaces = /^(?:file:\/\/\/?|[a-zA-Z]:[/\\]|\/(?:Users|home|tmp)\/|\.\.?[/\\]|(?:workpapers|working_papers|audit_deliverables|deliverables|scratch)[/\\])/i.test(clean);
+    if (!hasExplicitRootForSpaces) return false;
+  }
 
   const parts = clean.split(/[/\\]/);
   const filename = parts.pop() || '';
@@ -113,7 +117,10 @@ export function isDirectoryPath(raw: string): boolean {
 }
 
 const STATUS_TAG_REGEX = /(\[(?:COMPLIANT|NO EXCEPTION|NO EXCEPTION NOTED|PASS|VERIFIED|RECONCILED|APPROVED|DONE|EXCEPTION|MATERIAL WEAKNESS|FAIL|UNVERIFIED|REJECTED|QUALIFIED|SIGNIFICANT DEFICIENCY|CONTROL DEFICIENCY|HIGH RISK|MEDIUM RISK|LOW RISK|NEEDS REVIEW|PENDING|NOTE|WARNING|CAUTION|UNCHANGED|IN PROGRESS|RUNNING)\])/gi;
-const FILE_PATH_IN_PROSE_REGEX = /((?:\.env(?:\.[a-zA-Z0-9_-]+)?|(?:(?:file:\/\/\/?|[a-zA-Z]:[/\\]|\/(?:Users|home|tmp)\/|\.\.?\/|[a-zA-Z0-9_.-]+[/\\])[^\s'",;()<>]+\.(?:xlsx?|xlsm|xlsb|ods|csv|tsv|parquet|pdf|docx?|pptx?|py|pyw|ipynb|tsx?|jsx?|mjs|cjs|json|ya?ml|toml|sql|db|sqlite|md|markdown|txt|diff|patch|html|css|log|xml|xbrl|png|jpe?g|gif|svg|webp|env)))(?:#L\d+(?:-\d+)?)?)/gi;
+const _FILE_EXT_PATTERN = 'xlsx?|xlsm|xlsb|ods|csv|tsv|parquet|pdf|docx?|pptx?|py|pyw|ipynb|tsx?|jsx?|mjs|cjs|json|ya?ml|toml|sql|db|sqlite|md|markdown|txt|diff|patch|html|css|log|xml|xbrl|png|jpe?g|gif|svg|webp|env';
+const _SPACE_ROOT_PATH = '(?:file:\\/\\/\\/?|[a-zA-Z]:[/\\\\]|\\/(?:Users|home|tmp)\\/|(?:workpapers|working_papers|audit_deliverables|deliverables|scratch)[/\\\\])(?:(?![a-zA-Z]:[/\\\\]|file:\\/\\/)[^\\r\\n\'",;()<>|*?])+?\\.';
+const _COMPACT_PATH = '(?:file:\\/\\/\\/?|[a-zA-Z]:[/\\\\]|\\/(?:Users|home|tmp)\\/|\\.\\.?\\/|[a-zA-Z0-9_.-]+[/\\\\])[^\\s\'",;()<>]+\\.';
+const FILE_PATH_IN_PROSE_REGEX = new RegExp(`((?:\\.env(?:\\.[a-zA-Z0-9_-]+)?|(?:${_SPACE_ROOT_PATH}|${_COMPACT_PATH})(?:${_FILE_EXT_PATTERN}))(?:#L\\d+(?:-\\d+)?)?)`, 'gi');
 
 export function processTextNodes(children: any, onOpenFile?: (path: string) => void): any {
   if (typeof children === 'string') {

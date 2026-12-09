@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Download, Loader2, ExternalLink, AlertCircle, Check, RefreshCw } from 'lucide-react';
 import { BASE_URL, safeFetch } from '@/services/client';
+import { extractResponseSignature, getRemoteFileSignature, subscribeFocusRefresh } from '@/services/files';
 import { FluentExcelLogo } from '@/primitives/FileLogos';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { cn } from '@/lib/utils';
@@ -33,6 +34,7 @@ export function ExcelViewerCard({
   const [isOpening, setIsOpening] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const downloadTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const loadedSignatureRef = useRef<string | null>(null);
 
   const [statusFeedback, setStatusFeedback] = useState<{
     type: 'success' | 'error';
@@ -59,16 +61,16 @@ export function ExcelViewerCard({
     setLoadError(null);
 
     try {
-      // 1. Primary route: backend files content endpoint with &raw=true
+      // 1. Primary route: backend files content endpoint with &raw=true (bypass browser HTTP cache)
       const primaryUrl = `${BASE_URL}/files/content?path=${encodeURIComponent(targetPath)}&raw=true${sessionQuery}`;
-      let res = await safeFetch(primaryUrl).catch(() => null);
+      let res = await safeFetch(primaryUrl, { cache: 'no-store' }).catch(() => null);
 
       // 2. Fallback: if served from public directory directly
       if (!res || !res.ok) {
         const publicFallbackUrl = targetPath.startsWith('/')
           ? targetPath
           : `/${targetPath.replace(/^frontend[/\\]public[/\\]/, '')}`;
-        const fallbackRes = await fetch(publicFallbackUrl).catch(() => null);
+        const fallbackRes = await fetch(publicFallbackUrl, { cache: 'no-store' }).catch(() => null);
         if (fallbackRes && fallbackRes.ok) {
           res = fallbackRes;
         }
@@ -83,6 +85,7 @@ export function ExcelViewerCard({
         throw new Error('Workbook data is empty.');
       }
 
+      loadedSignatureRef.current = extractResponseSignature(res, buf.byteLength);
       setArrayBuffer(buf);
     } catch (err: any) {
       console.warn('[ExcelViewerCard] Error loading workbook:', err);
@@ -95,6 +98,19 @@ export function ExcelViewerCard({
   useEffect(() => {
     loadWorkbookBytes();
   }, [loadWorkbookBytes]);
+
+  // Auto-refresh open workbook on window focus only if file ETag changed on disk (zero flicker if unchanged)
+  useEffect(() => {
+    return subscribeFocusRefresh(async () => {
+      if (!loadedSignatureRef.current) return;
+      try {
+        const remoteSig = await getRemoteFileSignature(targetPath, sessionId, true);
+        if (remoteSig && loadedSignatureRef.current && remoteSig !== loadedSignatureRef.current) {
+          void loadWorkbookBytes();
+        }
+      } catch {}
+    });
+  }, [targetPath, sessionId, loadWorkbookBytes]);
 
   const handleOpenInExcel = async () => {
     setIsOpening(true);
