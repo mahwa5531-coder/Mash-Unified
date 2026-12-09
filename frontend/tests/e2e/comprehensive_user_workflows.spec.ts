@@ -172,7 +172,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await expect(page.getByRole('button', { name: 'New Conversation', exact: true }).first()).toBeVisible();
 
     // 3. Verify Center Chat Canvas (Column 2)
-    const composer = page.locator('textarea');
+    const composer = page.getByRole('textbox', { name: 'Audit prompt input' });
     await expect(composer).toBeVisible();
 
     // 4. Verify User profile pill with authenticated user name
@@ -197,12 +197,12 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await setupMockBackend(page, true);
     await page.goto('/');
 
-    const composer = page.locator('textarea');
+    const composer = page.getByRole('textbox', { name: 'Audit prompt input' });
     await expect(composer).toBeVisible({ timeout: 10000 });
 
-    // Type prompt into textarea
+    // Type prompt into contentEditable composer
     await composer.fill('Audit the database connection pool');
-    await expect(composer).toHaveValue('Audit the database connection pool');
+    await expect(composer).toHaveText('Audit the database connection pool');
 
     // Verify Permission Mode Selector button is visible (Default mode)
     const permissionBtn = page.getByRole('button', { name: /default/i });
@@ -243,7 +243,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
 
     await page.goto('/');
 
-    const composer = page.locator('textarea');
+    const composer = page.getByRole('textbox', { name: 'Audit prompt input' });
     await composer.fill('Refactor the core algorithm');
     await page.keyboard.press('Enter');
 
@@ -271,7 +271,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
 
     await page.goto('/');
 
-    const composer = page.locator('textarea');
+    const composer = page.getByRole('textbox', { name: 'Audit prompt input' });
     await composer.fill('Check git status');
     await page.keyboard.press('Enter');
 
@@ -302,7 +302,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     const sessionA = page.getByText(/Compiler Toolchain/i);
     await sessionA.click();
 
-    const composer = page.locator('textarea');
+    const composer = page.getByRole('textbox', { name: 'Audit prompt input' });
     await expect(composer).toBeVisible({ timeout: 10000 });
 
     // 2. Type a draft in Session A that was not yet sent
@@ -313,13 +313,13 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await sessionB.click();
 
     // Verify Session B has its own clean/empty prompt
-    await expect(composer).toHaveValue('');
+    await expect(composer).toHaveText('');
 
     // 4. Switch back to Session A
     await sessionA.click();
 
     // 5. Verify draft message in Session A is retained 100% in memory with 0ms reload delay
-    await expect(composer).toHaveValue('Draft message typed in Session A that was never submitted');
+    await expect(composer).toHaveText('Draft message typed in Session A that was never submitted');
   });
 
   test('Workflow 9: Settings Modal & Appearance Tab', async ({ page }) => {
@@ -346,7 +346,7 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     });
 
     // Verify app remains completely stable and responsive
-    const composer = page.locator('textarea');
+    const composer = page.getByRole('textbox', { name: 'Audit prompt input' });
     await expect(composer).toBeVisible();
   });
 
@@ -437,8 +437,8 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
               role: 'assistant',
               thoughts: [],
               tools: [],
-              steps: [{ id: 'st_final2', type: 'text', content: `[VERIFIED] Cash reconciliation matched $1000 vs $2500.\n\n\`\`\`mermaid\nflowchart TD\n  A["Cash $1000"] --> B["Payable $2500"]\n\`\`\`\n\n${longFiller}` }],
-              content: `[VERIFIED] Cash reconciliation matched $1000 vs $2500.\n\n\`\`\`mermaid\nflowchart TD\n  A["Cash $1000"] --> B["Payable $2500"]\n\`\`\`\n\n${longFiller}`,
+              steps: [{ id: 'st_final2', type: 'text', content: `[VERIFIED] Cash reconciliation matched $1000 vs $2500.\n\n\`\`\`mermaid\nflowchart TD\n  A["Cash $1000"] --> B["Payable $2500"]\n\`\`\`\n\n\`\`\`echarts\n{"title":{"text":"Cash Flow Variance","subtext":"INR Lakhs"},"xAxis":{"type":"category","data":["Q1","Q2"]},"yAxis":{"type":"value"},"series":[{"name":"Cash","type":"bar","data":[100,150]}]}\n\`\`\`\n\n${longFiller}` }],
+              content: `[VERIFIED] Cash reconciliation matched $1000 vs $2500.\n\n\`\`\`mermaid\nflowchart TD\n  A["Cash $1000"] --> B["Payable $2500"]\n\`\`\`\n\n\`\`\`echarts\n{"title":{"text":"Cash Flow Variance","subtext":"INR Lakhs"},"xAxis":{"type":"category","data":["Q1","Q2"]},"yAxis":{"type":"value"},"series":[{"name":"Cash","type":"bar","data":[100,150]}]}\n\`\`\`\n\n${longFiller}`,
             },
           ],
         }),
@@ -456,6 +456,10 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await expect(page.locator('.katex')).toHaveCount(0);
     await expect(page.getByText(/Cash reconciliation matched \$1000 vs \$2500/)).toBeVisible();
     await expect(page.locator('svg text', { hasText: 'Cash $1000' })).toBeVisible();
+
+    // 2b. Live ECharts block inside transcript renders header + Canvas without fallback
+    await expect(page.getByText('Cash Flow Variance')).toBeVisible();
+    await expect(page.locator('[data-echarts-card="true"] canvas')).toBeVisible();
 
     // 3. Thinking-only turn opens straight into thought body with single toggle (no nested "Thought" button)
     const thoughtToggle = page.getByRole('button', { name: /^Thought/i }).first();
