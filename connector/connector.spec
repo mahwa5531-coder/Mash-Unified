@@ -99,7 +99,6 @@ hiddenimports = [
     'sqlmodel',
     'bs4',
     'multipart',
-    'app.tools',
     'pypdf',
     'PIL',
     *_pdfium_hiddenimports,
