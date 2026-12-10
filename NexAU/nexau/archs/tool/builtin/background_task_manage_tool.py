@@ -12,6 +12,7 @@
 """Background task management tool for checking status, getting output, and killing background tasks."""
 
 import logging
+import time
 from typing import (
     Literal,
     NotRequired,
@@ -42,6 +43,8 @@ class BackgroundTaskManageResult(TypedDict):
 def background_task_manage_tool(
     action: Literal["status", "kill", "list"] = "list",
     pid: int | None = None,
+    wait: bool = False,
+    timeout_ms: int | None = None,
     agent_state: AgentState | None = None,
     **kwargs: object,
 ) -> BackgroundTaskManageResult:
@@ -127,6 +130,12 @@ def background_task_manage_tool(
 
     if action == "status":
         cmd_result = sandbox.get_background_task_status(pid)
+        if wait and cmd_result.status == SandboxStatus.RUNNING:
+            wait_ms = max(100, min(int(timeout_ms) if timeout_ms is not None else 30_000, 300_000))
+            deadline = time.monotonic() + (wait_ms / 1000.0)
+            while cmd_result.status == SandboxStatus.RUNNING and time.monotonic() < deadline:
+                time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+                cmd_result = sandbox.get_background_task_status(pid)
 
         if cmd_result.status == SandboxStatus.ERROR and cmd_result.error and "not found" in cmd_result.error.lower():
             return {

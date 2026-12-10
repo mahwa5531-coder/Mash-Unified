@@ -4,8 +4,10 @@ description: "Manage background tasks started by run_shell_command with is_backg
   \ Use this tool to check the status of a running task, retrieve its output, kill\
   \ a running task, or list all background tasks.\n\nAvailable actions:\n1. **status**:\
   \ Get the current status and output of a background task.\n   - Requires the `pid`\
-  \ returned by run_shell_command when is_background=true.\n   - Returns the task's\
-  \ current status (running/success/error), stdout, stderr, and exit code.\n\n2. **kill**:\
+  \ returned by run_shell_command when is_background=true.\n   - Pass `wait: true`\
+  \ (and optional `timeout_ms`, default 30000) to block until the task finishes or\
+  \ the wait expires (never use Start-Sleep to wait on background tasks).\n   - Returns\
+  \ the task's current status (running/success/error), stdout, stderr, and exit code.\n\n2. **kill**:\
   \ Kill a running background task.\n   - Requires the `pid` of the task to kill.\n\
   \   - The task will be terminated and removed from tracking.\n\n3. **list**: List\
   \ all tracked background tasks and their current statuses.\n   - No `pid` required.\n\
@@ -29,6 +31,13 @@ input_schema:
       type: integer
       description: The process ID of the background task. Required for "status" and
         "kill" actions. This is the pid returned by run_shell_command when is_background=true.
+    wait:
+      type: boolean
+      default: false
+      description: Optional (for "status" action). When true, wait up to `timeout_ms` for the task to finish before returning.
+    timeout_ms:
+      type: integer
+      description: Optional wait timeout in milliseconds when `wait` is true (default 30000, max 300000).
     toolAction:
       type: string
       description: "Brief 2-5 word phrase in -ing form describing the specific action. Capitalize like a sentence. Some examples: 'Analyzing directory', 'Searching the web', 'Checking git status', 'Running tests', 'Searching code'."

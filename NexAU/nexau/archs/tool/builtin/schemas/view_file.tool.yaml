@@ -3,8 +3,8 @@ name: view_file
 description: |
   Read the contents of a file or list a directory. Supports text/code, spreadsheets (.xlsx, .xls, .csv, .tsv), PDFs, images, and directories.
 
-  - Text & Code: 1-indexed `StartLine`/`EndLine` (up to 800 lines or 46KB per call; defaults to first 100 lines). Use `ContentOffset` to paginate beyond 46KB.
-  - PDFs (.pdf): Hybrid text/visual extraction. Pass `StartLine`/`EndLine` as 1-based page numbers (defaults to pages 1-10). For bulk data extraction across large multi-page PDFs, use `run_shell_command`.
+  - Text & Code: 1-indexed `start_line`/`end_line` (up to 800 lines or 46KB per call; defaults to first 100 lines). Use `content_offset` to paginate beyond 46KB.
+  - PDFs (.pdf): Hybrid text/visual extraction (up to 10 pages per call via `start_line`/`end_line`, e.g. 1-10, 11-20). Digital PDFs return extracted text; scanned/image PDFs return page images for visual reading.
   - Spreadsheets (.xlsx, .xls, .csv, .tsv): Renders a Markdown preview; pass `sheet_name` for a specific Excel sheet.
   - Images & Directories: Images are returned visually; directories list child entries.
   - Unsupported binary/archive/Office formats (e.g. .docx, .pptx, .parquet, .sqlite, .zip): Use `run_shell_command` instead.
@@ -12,39 +12,18 @@ description: |
 input_schema:
   type: object
   properties:
-    AbsolutePath:
-      type: string
-      description: "Path to file or directory to view. Must be an absolute path or workspace-relative path."
     file_path:
       type: string
-      description: "Alias for AbsolutePath."
-    path:
-      type: string
-      description: "Alias for AbsolutePath."
-    StartLine:
-      type: integer
-      description: "Optional. Startline to view, 1-indexed, inclusive. When specified, this value must be less than or equal to EndLine."
+      description: "Path to file or directory to view. Must be an absolute path or workspace-relative path."
     start_line:
       type: integer
-      description: "Alias for StartLine."
-    EndLine:
-      type: integer
-      description: "Optional. Endline to view, 1-indexed, inclusive. When specified, this value must be greater than or equal to StartLine."
+      description: "Optional. Start line (or 1-based PDF page) to view, 1-indexed, inclusive. Must be <= end_line."
     end_line:
       type: integer
-      description: "Alias for EndLine."
-    ContentOffset:
-      type: integer
-      description: "Optional. Byte offset into the content. Use this to view content beyond the initial byte limit when the tool output indicates content was truncated."
+      description: "Optional. End line (or 1-based PDF page) to view, 1-indexed, inclusive. Must be >= start_line."
     content_offset:
       type: integer
-      description: "Alias for ContentOffset."
-    ByteOffset:
-      type: integer
-      description: "Alias for ContentOffset."
-    byte_offset:
-      type: integer
-      description: "Alias for ContentOffset."
+      description: "Optional. Byte offset into the content. Use this to view content beyond the initial byte limit when the tool output indicates content was truncated."
     sheet_name:
       type: string
       description: "Optional (Excel only): The specific sheet name to read (e.g. 'Sales Register', 'P&L'). If omitted on multi-sheet workbooks, returns the sheet index."
@@ -55,6 +34,6 @@ input_schema:
       type: string
       description: "Brief 2-5 word noun phrase describing what this tool call is about. Capitalize like a sentence."
   required:
-    - AbsolutePath
+    - file_path
   additionalProperties: false
   $schema: http://json-schema.org/draft-07/schema#

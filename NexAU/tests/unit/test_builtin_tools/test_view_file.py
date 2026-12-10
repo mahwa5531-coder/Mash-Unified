@@ -11,10 +11,10 @@ def test_view_file_schema_load():
     tool = Tool.from_yaml(str(schema_path), binding=view_file)
     assert tool.name == "view_file"
     props = tool.input_schema.get("properties", {})
-    assert "AbsolutePath" in props
-    assert "StartLine" in props
-    assert "EndLine" in props
-    assert "ContentOffset" in props
+    assert "file_path" in props
+    assert "start_line" in props
+    assert "end_line" in props
+    assert "content_offset" in props
     assert "toolAction" in props
     assert "toolSummary" in props
 

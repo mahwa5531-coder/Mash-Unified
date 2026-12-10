@@ -137,18 +137,18 @@ def test_pillar_3_tool_schemas_and_aliases():
         assert "input_schema" in data
         props = data["input_schema"].get("properties", {})
 
-        # Verify cross-model alias redundancy
+        # Verify canonical snake_case schema parameters (no duplicate alias bloat)
         if tool_file == "view_file.tool.yaml":
-            assert "AbsolutePath" in props and "file_path" in props
-            assert "StartLine" in props and "start_line" in props
+            assert "file_path" in props and "AbsolutePath" not in props
+            assert "start_line" in props and "StartLine" not in props
         elif tool_file == "write_file.tool.yaml":
-            assert "TargetFile" in props and "file_path" in props
-            assert "CodeContent" in props and "content" in props
-            assert "overwrite" in props and "Overwrite" in props
+            assert "file_path" in props and "TargetFile" not in props
+            assert "content" in props and "CodeContent" not in props
+            assert "overwrite" in props and "Overwrite" not in props
         elif tool_file == "replace_file_content.tool.yaml":
-            assert "TargetFile" in props and "file_path" in props
-            assert "StartLine" in props and "start_line" in props
-            assert "TargetContent" in props and "old_string" in props
+            assert "file_path" in props and "TargetFile" not in props
+            assert "old_string" in props and "TargetContent" not in props
+            assert "new_string" in props and "ReplacementContent" not in props
 
 
 # ==============================================================================

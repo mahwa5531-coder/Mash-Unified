@@ -224,6 +224,8 @@ export async function streamQuery(
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
+    let emittedAnyText = false;
+    let sawToolCallSinceText = false;
 
     try {
       while (true) {
@@ -261,7 +263,12 @@ export async function streamQuery(
             if (typeof rawToken === "string" && rawToken) {
               if (/^\[(DONE|END|done|end|empty)\]$/i.test(rawToken.trim())) continue;
               const tokenText = rawToken.replace(/(\s*\[(DONE|END|done|end)\]\s*)+$/gi, '');
-              if (tokenText) onToken(tokenText);
+              if (tokenText) {
+                const prefix = emittedAnyText && sawToolCallSinceText && !tokenText.startsWith('\n') ? '\n\n' : '';
+                emittedAnyText = true;
+                sawToolCallSinceText = false;
+                onToken(prefix + tokenText);
+              }
             }
           }
 
@@ -289,6 +296,7 @@ export async function streamQuery(
 
           // 3. Tool Call Started — name + id become available here
           else if (eventType === "TOOL_CALL_START") {
+            sawToolCallSinceText = true;
             const rawId = String(event.tool_call_id || data.tool_call_id || data.id || `tc_${Date.now()}`);
             const callId = `${event.run_id || data.run_id || currentRunId || 'run'}_${rawId}`;
             const toolName = event.tool_call_name || data.tool_call_name || event.name || data.name || "action";

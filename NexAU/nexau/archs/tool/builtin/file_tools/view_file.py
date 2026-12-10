@@ -78,8 +78,8 @@ def view_file(
     )
     if not target_path:
         return {
-            "content": "Error: 'AbsolutePath' parameter is required for view_file.",
-            "returnDisplay": "Error: Missing AbsolutePath",
+            "content": "Error: 'file_path' parameter is required for view_file.",
+            "returnDisplay": "Error: Missing file_path",
             "isError": True,
         }
 
