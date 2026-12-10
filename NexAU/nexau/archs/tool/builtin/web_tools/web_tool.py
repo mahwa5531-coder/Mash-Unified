@@ -130,6 +130,50 @@ def _extract_markdown_from_html(content: str) -> tuple[str, str]:
     return text, title
 
 
+def _fetch_via_electron_browser(url: str, timeout: int) -> dict[str, Any] | None:
+    """Fallback renderer using LedgerVouch's local sandboxed Electron BrowserWindow (zero external proxy)."""
+    bridge_url = os.getenv("MASH_BROWSER_FETCH_URL")
+    ipc_token = os.getenv("MASH_IPC_TOKEN")
+    if not bridge_url or not ipc_token:
+        return None
+    try:
+        timeout_ms = min(max(int(timeout) * 1000, 3000), 25000)
+        with httpx.Client(timeout=(timeout_ms / 1000.0) + 3.0) as client:
+            resp = client.post(
+                bridge_url,
+                json={"url": url, "timeout_ms": timeout_ms},
+                headers={"X-Mash-Token": ipc_token},
+            )
+            resp.raise_for_status()
+        data = resp.json()
+        html = str(data.get("html") or "")
+        if not html.strip():
+            return None
+        text, title = _extract_markdown_from_html(html)
+        if not text.strip():
+            return None
+        max_cap = 32 * 1024
+        truncated = False
+        text_bytes = text.encode("utf-8")
+        if len(text_bytes) > max_cap:
+            text = text_bytes[:max_cap].decode("utf-8", errors="ignore") + "\n\n... [Content truncated at 32KB to prevent context bloat.]"
+            truncated = True
+        return {
+            "status": "success",
+            "url": str(data.get("url") or url),
+            "status_code": 200,
+            "content_type": "text/html",
+            "content_length": len(html),
+            "method": "electron_browser",
+            "extracted_text": text,
+            "title": str(data.get("title") or title or ""),
+            "text_truncated": truncated,
+        }
+    except Exception as e:
+        logger.debug("Electron browser fetch fallback failed for %s: %s", url, e)
+        return None
+
+
 def web_read(
     url: str,
     timeout: int = 100,
@@ -173,11 +217,11 @@ def web_read(
         except Exception as e:
             logger.warning(f"HTML parser failed for {url}: {e}")
 
-    # Direct HTTP request with redirect following & modern browser user agent
+    # Direct HTTP request with redirect following & standard browser user agent
     try:
         user_agent = (
-            "MashDesktop/1.0 (Mozilla/5.0 Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36; +https://mash.app)"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         )
         headers = {
             "User-Agent": user_agent,
@@ -216,6 +260,11 @@ def web_read(
                 result["extracted_text"] = text
                 result["title"] = title
 
+                if len(text.strip()) < 120:
+                    browser_res = _fetch_via_electron_browser(url, timeout)
+                    if browser_res and len(browser_res.get("extracted_text", "")) > len(text.strip()):
+                        return browser_res
+
             except Exception as e:
                 result["text_extraction_error"] = str(e)
         else:
@@ -238,6 +287,10 @@ def web_read(
         }
 
     except httpx.HTTPStatusError as e:
+        if e.response.status_code in (401, 403, 429, 503):
+            browser_res = _fetch_via_electron_browser(url, timeout)
+            if browser_res is not None:
+                return browser_res
         return {
             "status": "error",
             "error": f"HTTP {e.response.status_code}: {str(e)}",

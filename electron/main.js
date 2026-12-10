@@ -34,6 +34,7 @@ const {
   getMainWindow,
   saveWindowStateSync,
 } = require('./windowManager');
+const { startBrowserFetchServer } = require('./browserFetch');
 const { registerIpcHandlers } = require('./ipcHandlers');
 
 // 1. Privileged scheme registration must run before app.whenReady()
@@ -50,6 +51,7 @@ setupDefaultProtocolClient();
 let isAppQuitting = false;
 let relaunchOnQuit = false;
 let latestUpdateEvent = null;
+let browserFetchServer = null;
 
 function notifyMainWindow(channel, payload) {
   const win = getMainWindow();
@@ -63,6 +65,10 @@ function beginShutdown() {
   isAppQuitting = true;
   setSupervisorQuitting(true);
   saveWindowStateSync();
+  if (browserFetchServer) {
+    try { browserFetchServer.close(); } catch (_) {}
+    browserFetchServer = null;
+  }
   terminateConnector();
 }
 
@@ -164,6 +170,13 @@ app.whenReady().then(async () => {
   });
 
   try {
+    try {
+      const bf = await startBrowserFetchServer(getIpcToken());
+      browserFetchServer = bf.server;
+      process.env.MASH_BROWSER_FETCH_URL = bf.url;
+    } catch (bfErr) {
+      log.warn('[BrowserFetch] Local fallback server unavailable:', bfErr?.message || bfErr);
+    }
     const port = await allocateEphemeralPort();
     // Launch backend supervisor asynchronously in background without blocking UI
     // ponytail: window renders immediately (< 1.0s); backend sidecar connects concurrently

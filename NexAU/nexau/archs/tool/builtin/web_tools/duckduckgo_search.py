@@ -17,6 +17,7 @@ Free, requires zero API keys, and works out-of-the-box.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,30 @@ def _format_citations(sources: list[dict[str, str]]) -> str:
             snippet = snippet[:350] + "..."
         lines.append(f"[{idx}] {src['title']} ({src['url']})\n    {snippet}")
     return "\n\n".join(lines) if lines else "No relevant web results found."
+
+
+def _search_with_retry(effective_query: str, max_count: int) -> list[dict[str, Any]]:
+    """Run DDGS text search with transient throttle retry and shortened-keyword fallback."""
+    words = effective_query.split()
+    attempts: list[tuple[str, float]] = [(effective_query, 0.0), (effective_query, 0.8)]
+    if len(words) > 5:
+        attempts.append((" ".join(words[:5]), 1.2))
+
+    last_exc: Exception | None = None
+    for idx, (q, delay) in enumerate(attempts):
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            results = list(DDGS().text(q, max_results=max_count) or [])
+            if results:
+                return results
+        except Exception as e:
+            last_exc = e
+            logger.debug("DDGS attempt %d failed for '%s': %s", idx + 1, q, e)
+
+    if last_exc is not None:
+        raise last_exc
+    return []
 
 
 def duckduckgo_web_search(
@@ -86,7 +111,7 @@ def duckduckgo_web_search(
         max_count = 4
 
     try:
-        raw_results = list(DDGS().text(effective_query, max_results=max_count) or [])
+        raw_results = _search_with_retry(effective_query, max_count)
         sources = [
             {
                 "title": str(r.get("title") or "Untitled").strip(),
