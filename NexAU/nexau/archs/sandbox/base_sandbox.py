@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from concurrent.futures import ThreadPoolExecutor
 import re
 import shlex
 from abc import ABC, abstractmethod
@@ -1121,8 +1120,9 @@ class BaseSandboxManager[TSandbox: "BaseSandbox"](ABC):
             err_msg = str(e)
             if "cannot be called from within a running event loop" in err_msg:
                 try:
-                    with ThreadPoolExecutor(max_workers=1) as pool:
-                        return pool.submit(lambda: asyncio.run(_persist_sandbox_state())).result()
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(_persist_sandbox_state())
+                    return None
                 except RuntimeError as inner_e:
                     err_msg = str(inner_e)
             # Event loop conflict - silently fail (persisting state is non-critical)
@@ -1162,20 +1162,14 @@ class BaseSandboxManager[TSandbox: "BaseSandbox"](ABC):
         try:
             return run_async_function_sync(_load_sandbox_state)
         except RuntimeError as e:
-            err_msg = str(e)
-            if "cannot be called from within a running event loop" in err_msg:
-                try:
-                    with ThreadPoolExecutor(max_workers=1) as pool:
-                        return pool.submit(lambda: asyncio.run(_load_sandbox_state())).result()
-                except RuntimeError as inner_e:
-                    err_msg = str(inner_e)
             # Event loop conflict - return None so the caller creates a new sandbox
+            err_msg = str(e)
             if (
                 "bound to a different event loop" in err_msg
                 or "Event loop is closed" in err_msg
                 or "cannot be called from within a running event loop" in err_msg
             ):
-                logger.warning(f"Event loop conflict loading sandbox state: {err_msg}. Will create new sandbox.")
+                logger.warning(f"Event loop conflict loading sandbox state: {e}. Will create new sandbox.")
                 return None
             raise
 
