@@ -29,6 +29,10 @@ export function ExplorerPanel({
   toggleSection,
   openFileTab,
 }: ExplorerPanelProps) {
+  const storageKey = artifactsData.projectDirectory
+    ? `lv_rsb_expanded_dirs:${artifactsData.projectDirectory}`
+    : null;
+
   const [treeByDir, setTreeByDir] = useState<Record<string, WorkspaceTreeEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
@@ -45,14 +49,24 @@ export function ExplorerPanel({
     [sessionId, artifactsData.isProjectSession],
   );
 
-  // Reset and load workspace root when project session changes
+  // Restore expanded folder state per workspace and lazy-load open directories
   useEffect(() => {
     setTreeByDir({});
-    setExpandedDirs({});
+    let restored: Record<string, boolean> = {};
+    if (storageKey && typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) restored = JSON.parse(raw);
+      } catch {}
+    }
+    setExpandedDirs(restored);
     if (sessionId && artifactsData.isProjectSession) {
       void loadDir('');
+      Object.keys(restored)
+        .filter((dir) => restored[dir])
+        .forEach((dir) => void loadDir(dir));
     }
-  }, [sessionId, artifactsData.isProjectSession, artifactsData.projectDirectory, loadDir]);
+  }, [sessionId, artifactsData.isProjectSession, artifactsData.projectDirectory, storageKey, loadDir]);
 
   // Auto-refresh root & open directories whenever session artifacts update (e.g. after agent file writes)
   useEffect(() => {
@@ -65,7 +79,15 @@ export function ExplorerPanel({
 
   const handleToggleDir = (relPath: string) => {
     const nextOpen = !expandedDirs[relPath];
-    setExpandedDirs((prev) => ({ ...prev, [relPath]: nextOpen }));
+    setExpandedDirs((prev) => {
+      const next = { ...prev, [relPath]: nextOpen };
+      if (storageKey && typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
     if (nextOpen && !(relPath in treeByDir)) {
       void loadDir(relPath);
     }

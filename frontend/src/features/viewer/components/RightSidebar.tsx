@@ -46,15 +46,30 @@ export function useRightSidebarController({
   isMaximized: controlledIsMaximized,
   onToggleMaximize,
 }: UseRightSidebarControllerProps) {
-  // Accordion Sections State (Audit Deliverables & Working Papers only)
-  const [openSections, setOpenSections] = useState({
-    deliverables: true,
-    workingPapers: true,
-    workspaceFiles: true,
+  // Accordion Sections State (persisted across tab switches & reloads)
+  const [openSections, setOpenSections] = useState<{
+    deliverables: boolean;
+    workingPapers: boolean;
+    workspaceFiles: boolean;
+  }>(() => {
+    const defaults = { deliverables: true, workingPapers: true, workspaceFiles: true };
+    if (typeof window === 'undefined') return defaults;
+    try {
+      const saved = localStorage.getItem('lv_rsb_open_sections');
+      return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
+    } catch {
+      return defaults;
+    }
   });
 
   const toggleSection = (key: 'deliverables' | 'workingPapers' | 'workspaceFiles') => {
-    setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
+    setOpenSections((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('lv_rsb_open_sections', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
   };
 
   const [fileViewMode, setFileViewMode] = useState<'preview' | 'raw'>('preview');
