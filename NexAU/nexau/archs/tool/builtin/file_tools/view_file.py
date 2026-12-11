@@ -245,17 +245,20 @@ def view_file(
         title_str = f" - '{meta_title}'" if meta_title else ""
         header_text = (
             f"[PDF Document: {Path(target_path).name}{title_str} ({num_pages} total pages)]\n"
-            f"Pages {p_start} to {p_end} ingested with hybrid digital-text & 200 DPI visual engine."
+            f"Pages {p_start} to {p_end} ingested with hybrid digital-text & 140 DPI visual engine."
         )
         if p_end < num_pages:
             header_text += (
                 f"\n(Displaying pages {p_start} to {p_end}. {num_pages - p_end} more pages remaining. "
-                f"Specify StartLine={p_end + 1}, EndLine={min(num_pages, p_end + MAX_SAFE_PAGES)} to view next window)."
+                f"Specify start_line={p_end + 1}, end_line={min(num_pages, p_end + MAX_SAFE_PAGES)} to view next window)."
             )
 
         content_parts: list[dict[str, Any]] = [{"type": "text", "text": header_text}]
         digital_pages = 0
         scanned_pages = 0
+        total_b64_bytes = 0
+        MAX_B64_BYTES = 1_500_000  # ponytail: keep multimodal payload <= 1.5 MB per call to prevent gateway WinError 10054 resets
+        truncated_at_page: int | None = None
         pdfium_doc = None
 
         try:
@@ -272,22 +275,34 @@ def view_file(
                     })
                     digital_pages += 1
                 else:
-                    # 200 DPI provides optimal legibility for fine print/stamps while saving 60% payload over 300 DPI
+                    # 140 DPI + Q=75 (~1158x1638px) halves payload vs 200 DPI while staying sharp for vision models
                     import pypdfium2 as pdfium
 
                     if pdfium_doc is None:
                         pdfium_doc = pdfium.PdfDocument(raw_bytes)
-                    bitmap = pdfium_doc[p_idx].render(scale=200 / 72)
+                    bitmap = pdfium_doc[p_idx].render(scale=140 / 72)
                     pil_img = bitmap.to_pil().convert("RGB")
                     buf = io.BytesIO()
-                    pil_img.save(buf, format="JPEG", quality=85)
+                    pil_img.save(buf, format="JPEG", quality=75)
                     img_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+                    if scanned_pages >= 1 and total_b64_bytes + len(img_b64) > MAX_B64_BYTES:
+                        truncated_at_page = p_no
+                        break
+                    total_b64_bytes += len(img_b64)
                     content_parts.append({
                         "type": "image",
                         "image_url": f"data:image/jpeg;base64,{img_b64}",
                         "detail": "high",
                     })
                     scanned_pages += 1
+            if truncated_at_page is not None:
+                content_parts.append({
+                    "type": "text",
+                    "text": (
+                        f"[Payload cap reached at page {truncated_at_page - 1} (~{total_b64_bytes // 1024} KB). "
+                        f"Call view_file with start_line={truncated_at_page}, end_line={min(num_pages, truncated_at_page + 2)} to read remaining pages.]"
+                    ),
+                })
         finally:
             if pdfium_doc is not None:
                 pdfium_doc.close()
