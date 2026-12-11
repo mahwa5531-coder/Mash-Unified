@@ -11,6 +11,7 @@ interface DeleteConfirmBaseDialogProps {
   confirmLabel?: string;
   confirmClassName?: string;
   confirmIcon?: React.ReactNode;
+  allowEnterConfirm?: boolean;
   children: React.ReactNode;
 }
 
@@ -26,6 +27,7 @@ function DeleteConfirmBaseDialog({
   confirmLabel = 'Delete',
   confirmClassName = 'bg-[#1d70e2] hover:bg-[#1a64cb]',
   confirmIcon,
+  allowEnterConfirm = true,
   children,
 }: DeleteConfirmBaseDialogProps) {
   useEffect(() => {
@@ -35,7 +37,7 @@ function DeleteConfirmBaseDialog({
       if (e.key === 'Escape') {
         e.preventDefault();
         onCancel();
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' && allowEnterConfirm) {
         e.preventDefault();
         onConfirm();
       }
@@ -43,7 +45,7 @@ function DeleteConfirmBaseDialog({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCancel, onConfirm]);
+  }, [isOpen, onCancel, onConfirm, allowEnterConfirm]);
 
   if (!isOpen) return null;
 
@@ -56,12 +58,12 @@ function DeleteConfirmBaseDialog({
       }}
     >
       <div
-        className="w-full max-w-[440px] rounded-2xl p-6 bg-white dark:bg-[#18181b] border border-zinc-200 dark:border-white/[0.08] shadow-2xl text-left select-none animate-in zoom-in-95 duration-100 font-sans"
+        className="w-full max-w-[380px] rounded-xl p-5 bg-white dark:bg-[#18181b] border border-zinc-200 dark:border-white/[0.08] shadow-2xl text-left select-none animate-in zoom-in-95 duration-100 font-sans"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header: Title and Close [X] */}
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">
             {title}
           </h2>
           <button
@@ -70,28 +72,28 @@ function DeleteConfirmBaseDialog({
             className="text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-300 transition-colors p-1 -mr-1 -mt-1 rounded-md cursor-pointer"
             aria-label="Close"
           >
-            <X size={15} />
+            <X size={14} />
           </button>
         </div>
 
         {/* Body Text */}
-        <div className="text-[13px] text-zinc-600 dark:text-zinc-400 leading-relaxed mb-6 space-y-2.5">
+        <div className="text-[13px] text-zinc-600 dark:text-zinc-400 leading-relaxed mb-5 space-y-2">
           {children}
         </div>
 
         {/* Actions (Bottom-right aligned) */}
-        <div className="flex items-center justify-end gap-2.5">
+        <div className="flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-300 bg-zinc-100 hover:bg-zinc-200 active:bg-zinc-300 dark:bg-[#27272a] dark:hover:bg-[#323236] dark:active:bg-[#3a3a3f] transition-colors cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300 bg-zinc-100 hover:bg-zinc-200 dark:bg-[#27272a] dark:hover:bg-[#323236] transition-colors cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`px-4 py-2 rounded-xl text-xs font-medium text-white active:scale-[0.98] transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${confirmClassName}`}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium text-white active:scale-[0.98] transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${confirmClassName}`}
           >
             <span>{confirmLabel}</span>
             {confirmIcon}
@@ -154,29 +156,25 @@ export function DeleteProjectConfirmDialog({
       isOpen={isOpen}
       title="Delete Project"
       confirmLabel="Delete"
-      confirmClassName="bg-[#e05252] hover:bg-[#d44343]"
+      confirmClassName="bg-red-600 hover:bg-red-700"
+      allowEnterConfirm={false}
       onConfirm={onConfirm}
       onCancel={onCancel}
     >
-      <p>
-        Are you sure you want to delete the workspace <span className="font-semibold text-zinc-900 dark:text-zinc-100">{projectName}</span>?
-      </p>
-      {projectPath && (
-        <p className="text-xs font-mono text-zinc-600 dark:text-zinc-500 bg-zinc-100 dark:bg-black/30 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 break-all select-all">
-          {projectPath}
+      <div>
+        <p className="text-zinc-700 dark:text-zinc-300">
+          Remove <span className="font-semibold text-zinc-900 dark:text-zinc-100">{projectName}</span> from LedgerVouch?
         </p>
-      )}
-      {sessionCount > 0 ? (
-        <p>
-          This will permanently remove <span className="font-semibold text-zinc-900 dark:text-zinc-100">{sessionCount} conversation{sessionCount === 1 ? '' : 's'}</span> and workspace metadata.
-        </p>
-      ) : (
-        <p>
-          This workspace has no active conversations.
-        </p>
-      )}
-      <p className="text-[11.5px] text-emerald-700 dark:text-emerald-400/80">
-        Local code and document files in this folder will remain untouched on disk.
+        {projectPath && (
+          <p className="mt-1 text-[11.5px] font-mono text-zinc-500 dark:text-zinc-400 truncate" title={projectPath}>
+            {projectPath}
+          </p>
+        )}
+      </div>
+      <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
+        {sessionCount > 0
+          ? `Removes ${sessionCount} conversation${sessionCount === 1 ? '' : 's'} and workspace metadata. Local files on disk are not deleted.`
+          : 'Local files on disk are not deleted.'}
       </p>
     </DeleteConfirmBaseDialog>
   );
