@@ -78,7 +78,7 @@ export function PdfViewer({ filename, path, sessionQuery = '' }: PdfViewerProps)
     <div className="flex flex-col h-full w-full bg-[var(--bg-app)] overflow-hidden select-none relative">
       {isLoading && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--bg-app)] z-10 gap-2 text-zinc-500">
-          <Loader2 size={20} className="animate-spin text-sky-500" />
+          <Loader2 size={18} className="animate-spin text-zinc-400 dark:text-zinc-500" />
           <span className="text-xs">Preparing PDF document...</span>
         </div>
       )}

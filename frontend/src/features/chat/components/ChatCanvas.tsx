@@ -321,7 +321,7 @@ export default function ChatCanvas({
                 </button>
               ) : isLoadingEarlier ? (
                 <div className="flex items-center gap-2 text-xs text-zinc-400">
-                  <div className="w-3.5 h-3.5 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
+                  <span className="lv-comet-spinner w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
                   <span>Loading earlier turns...</span>
                 </div>
               ) : null}

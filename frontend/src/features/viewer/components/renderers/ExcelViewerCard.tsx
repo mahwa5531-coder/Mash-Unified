@@ -269,7 +269,7 @@ export function ExcelViewerCard({
       <div className="flex-1 w-full h-full min-h-0 overflow-hidden relative">
         {isLoadingFile ? (
           <div className="flex flex-col items-center justify-center h-full w-full py-16 text-zinc-500 dark:text-zinc-400 gap-3">
-            <Loader2 size={24} className="animate-spin text-emerald-500" />
+            <Loader2 size={18} className="animate-spin text-zinc-400 dark:text-zinc-500" />
             <span className="text-xs font-medium">Loading workbook data...</span>
           </div>
         ) : loadError ? (

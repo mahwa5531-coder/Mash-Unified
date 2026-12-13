@@ -1,7 +1,7 @@
 "use client";
 
 import React from 'react';
-import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
+import { AlertCircle, RotateCcw } from 'lucide-react';
 
 interface ChatHistoryLoadStateProps {
   sessionId: string | null;
@@ -40,12 +40,12 @@ export function ChatHistoryLoadState({
 
   if (!isHistoryLoaded) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center text-center my-auto py-24 select-none mt-16 animate-pulse font-sans">
-        <div className="w-9 h-9 rounded-full bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200/80 dark:border-white/[0.08] flex items-center justify-center mb-3 shadow-2xs">
-          <Loader2 size={16} className="animate-spin text-zinc-400" />
-        </div>
-        <h3 className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">Loading conversation</h3>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">Fetching transcript and workspace state...</p>
+      <div className="flex-1 flex items-center justify-center my-auto py-24 select-none mt-16">
+        <span
+          role="status"
+          aria-label="Loading conversation"
+          className="lv-comet-spinner w-5 h-5 text-zinc-400 dark:text-zinc-500"
+        />
       </div>
     );
   }

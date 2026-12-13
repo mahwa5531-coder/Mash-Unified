@@ -4,7 +4,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { createPortal } from 'react-dom';
 import type * as EChartsCoreType from 'echarts/core';
 import type { ECharts } from 'echarts/core';
-import { AlertCircle, BarChart3, Download, Grid2x2, Maximize2, X } from 'lucide-react';
+import { AlertCircle, BarChart3, Download, Grid2x2, Loader2, Maximize2, X } from 'lucide-react';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { cn } from '@/lib/utils';
 import { sanitizeChartOption } from './sanitizeChartOption';
@@ -311,7 +311,7 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   if (isStreaming) {
     return (
       <div className="my-2 p-3 rounded-lg border border-zinc-200 dark:border-white/[0.08] text-xs font-mono text-muted-foreground flex items-center gap-2 select-none">
-        <span className="w-3 h-3 rounded-full border-2 border-sky-500 border-t-transparent animate-spin" />
+        <Loader2 size={13} className="animate-spin text-zinc-400 dark:text-zinc-500 shrink-0" />
         <span>Generating chart...</span>
       </div>
     );

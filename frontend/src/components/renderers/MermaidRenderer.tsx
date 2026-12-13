@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { X, ZoomIn, ZoomOut, RotateCcw, RefreshCw, AlertCircle } from "lucide-react";
+import { X, ZoomIn, ZoomOut, RotateCcw, RefreshCw, AlertCircle, Loader2 } from "lucide-react";
 import Panzoom, { type PanzoomObject } from "@panzoom/panzoom";
 import { useTurnViewport } from "@/features/chat/context/TurnViewportContext";
 import { cn } from "@/lib/utils";
@@ -397,7 +397,7 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
     if (isStreaming) {
       return (
         <div className="my-2 p-2.5 bg-muted/30 border border-border/50 rounded-lg text-xs font-mono text-muted-foreground flex items-center gap-2 select-none">
-          <span className="w-3 h-3 rounded-full border-2 border-sky-500 border-t-transparent animate-spin" />
+          <Loader2 size={13} className="animate-spin text-zinc-400 dark:text-zinc-500 shrink-0" />
           <span>Generating diagram...</span>
         </div>
       );
@@ -447,7 +447,7 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
           <div className="flex items-center gap-2 text-muted-foreground text-xs font-mono py-4 select-none">
             {isNearViewport ? (
               <>
-                <span className="w-3.5 h-3.5 rounded-full border-2 border-sky-500 border-t-transparent animate-spin" />
+                <Loader2 size={14} className="animate-spin text-zinc-400 dark:text-zinc-500 shrink-0" />
                 <span>{isStreaming ? "Generating diagram..." : "Rendering diagram..."}</span>
               </>
             ) : (

@@ -20,6 +20,7 @@ import { ChatToolbar } from '@/components/layout/ChatToolbar';
 import { OfflineToast } from '@/components/layout/OfflineToast';
 import { useOfflineStatus } from '@/hooks/useOfflineStatus';
 import { WorkbenchShell } from '@/primitives';
+import { MashBrandIcon } from '@/primitives/MashBrandIcon';
 
 export default function Home() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -450,13 +451,10 @@ export default function Home() {
 
   if (isAuthLoading) {
     return (
-      <div className="flex flex-col h-screen w-full bg-[var(--bg-app)] text-zinc-400 overflow-hidden">
+      <div className="flex flex-col h-screen w-full bg-[var(--bg-app)] overflow-hidden">
         {titleBar}
         <div className="flex flex-1 min-h-0 items-center justify-center">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-6 h-6 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin" />
-            <span className="text-xs font-mono tracking-wider text-zinc-500">LedgerVouch</span>
-          </div>
+          <MashBrandIcon size={44} className="lv-boot-pulse" />
         </div>
       </div>
     );

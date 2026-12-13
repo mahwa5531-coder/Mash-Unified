@@ -28,7 +28,7 @@ const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
   loading: () => (
     <div className="flex flex-col items-center justify-center h-full py-16 text-zinc-500 text-xs gap-2">
-      <Loader2 size={18} className="animate-spin text-sky-400" />
+      <Loader2 size={18} className="animate-spin text-zinc-400 dark:text-zinc-500" />
       <span>Loading virtualized editor...</span>
     </div>
   ),
@@ -136,7 +136,7 @@ export default function SafeFileViewer({
   if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-[var(--text-muted)] gap-3">
-        <Loader2 size={20} className="animate-spin text-[var(--accent)]" />
+        <Loader2 size={18} className="animate-spin text-zinc-400 dark:text-zinc-500" />
         <span className="text-xs font-medium">Loading file content...</span>
       </div>
     );

@@ -25,7 +25,7 @@ export function ImageViewer({ filename, path, sessionQuery = '' }: ImageViewerPr
     <div className="relative flex items-center justify-center h-full w-full min-h-0 min-w-0 p-6 bg-[var(--bg-app)] overflow-auto select-none bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(#27272a_1px,transparent_1px)]">
       {isLoading && (
         <div className="absolute inset-0 flex flex-col items-center justify-center z-10 gap-2 text-zinc-500">
-          <Loader2 size={20} className="animate-spin text-sky-500" />
+          <Loader2 size={18} className="animate-spin text-zinc-400 dark:text-zinc-500" />
           <span className="text-xs">Loading image...</span>
         </div>
       )}
