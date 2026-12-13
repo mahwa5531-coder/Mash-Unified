@@ -1,10 +1,9 @@
 "use client";
 
 import React from 'react';
-import { Folder, FolderOpen, MoreVertical, Plus, ExternalLink, Trash2 } from 'lucide-react';
+import { Folder, FolderOpen, MoreVertical, Plus, Trash2 } from 'lucide-react';
 import { SessionItem } from '@/services/sessions';
 import { ProjectItem } from '@/services/projects';
-import { openSystemFile } from '@/services/files';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -95,16 +94,6 @@ export function WorkspaceFolderRow({
                 <span>New Conversation</span>
               </DropdownMenuItem>
 
-              {projectMatch?.local_folder_path && (
-                <DropdownMenuItem
-                  onClick={() => openSystemFile(projectMatch.local_folder_path)}
-                  className="px-2.5 py-1.5 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] hover:text-zinc-900 dark:hover:text-zinc-100 flex items-center gap-2 cursor-pointer rounded-lg"
-                >
-                  <ExternalLink size={13} className="text-zinc-400 shrink-0" />
-                  <span>Open in File Explorer</span>
-                </DropdownMenuItem>
-              )}
-
               <DropdownMenuSeparator className="my-1 bg-zinc-200 dark:bg-white/[0.06]" />
 
               <DropdownMenuItem
@@ -121,7 +110,7 @@ export function WorkspaceFolderRow({
       
       {/* Nested Sessions under this Workspace Project */}
       {isOpen && (
-        <div className="flex flex-col ml-3.5 pl-2.5 border-l border-zinc-200/80 dark:border-white/[0.08] space-y-0.5 mt-0.5">
+        <div className="flex flex-col ml-3.5 pl-2.5 space-y-0.5 mt-0.5">
           {repoSessions.length === 0 ? (
             <div className="pl-2 py-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 italic select-none">
               No conversations yet
