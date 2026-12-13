@@ -51,11 +51,6 @@ export function WorkspaceFolderRow({
           <span className="text-[13px] truncate font-medium tracking-normal text-zinc-800 dark:text-zinc-200 group-hover/folder:text-zinc-950 dark:group-hover/folder:text-white transition-colors">
             {repoName}
           </span>
-          {repoSessions.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-zinc-200/70 dark:bg-white/[0.06] text-[10px] font-mono text-zinc-500 dark:text-zinc-400 border border-zinc-200/60 dark:border-white/[0.04] ml-2 shrink-0 tabular-nums">
-              {repoSessions.length}
-            </span>
-          )}
         </div>
         
         {/* Right: Dynamic Hover & Focus Actions (+ New Conversation, Vertical 3-dots Menu) */}
