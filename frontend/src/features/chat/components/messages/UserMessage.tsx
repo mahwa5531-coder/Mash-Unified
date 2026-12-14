@@ -87,7 +87,26 @@ const UserMessage = memo(function UserMessage({
 
   return (
     <div className="w-full flex flex-col items-end group/user-turn">
-      {/* 1. User Message Bubble (100% full width, zero buttons inside) */}
+      {/* 0. Attached Images & Documents Row (cleanly above the prompt bubble) */}
+      {(allImages.length > 0 || attachedDocuments.length > 0) && (
+        <div className="w-full flex flex-wrap items-center justify-end gap-1.5 mb-1.5 select-none">
+          {allImages.map((img, i) => (
+            <div
+              key={i}
+              onClick={() => setLightboxImage({ src: img.src, alt: img.name })}
+              className="w-16 h-12 rounded-lg overflow-hidden border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 shrink-0 select-none cursor-pointer hover:opacity-90 transition-opacity"
+              title={`${img.name} (Click to expand)`}
+            >
+              <img src={img.src} alt={img.name} className="w-full h-full object-cover" />
+            </div>
+          ))}
+          {attachedDocuments.map((doc, idx) => (
+            <FilePill key={`${doc.path}_${idx}`} path={doc.path} label={doc.name} onOpenFile={onOpenFile} />
+          ))}
+        </div>
+      )}
+
+      {/* 1. User Message Bubble (100% full width, pure prompt text) */}
       <div 
         role={isOverflowing ? "button" : undefined}
         tabIndex={isOverflowing ? 0 : undefined}
@@ -104,35 +123,8 @@ const UserMessage = memo(function UserMessage({
           isOverflowing && "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
         )}
       >
-        {/* Optional Image Thumbnail Preview */}
-        {allImages.length > 0 && (
-          <div className="flex items-center gap-1.5 shrink-0 select-none">
-            {allImages.map((img, i) => (
-              <div
-                key={i}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxImage({ src: img.src, alt: img.name });
-                }}
-                className="w-16 h-12 rounded-lg overflow-hidden border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 shrink-0 select-none cursor-pointer hover:opacity-90 transition-opacity"
-                title={`${img.name} (Click to expand)`}
-              >
-                <img src={img.src} alt={img.name} className="w-full h-full object-cover" />
-              </div>
-            ))}
-          </div>
-        )}
-
         {/* Content Body - Full Width */}
         <div className="flex-1 min-w-0">
-          {/* Attached Files Chips */}
-          {attachedDocuments.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 mb-1.5 select-none">
-              {attachedDocuments.map((doc, idx) => (
-                <FilePill key={`${doc.path}_${idx}`} path={doc.path} label={doc.name} onOpenFile={onOpenFile} />
-              ))}
-            </div>
-          )}
 
           {cleanText ? (
             cleanText.includes('> [!') || cleanText.includes('```') || /\[[^\]]+\]\([^)]+\)/.test(cleanText) ? (
