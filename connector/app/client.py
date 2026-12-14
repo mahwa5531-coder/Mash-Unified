@@ -57,7 +57,7 @@ def resolve_cloud_gateway_url() -> str:
         or os.getenv("CLOUD_GATEWAY_URL")
         or os.getenv("GATEWAY_URL")
         or config.model.gateway_url
-        or "https://129-225-126-138.sslip.io"
+        or "https://api.ledgervouch.com"
     )
     return _validate_cloud_gateway_url(raw)
 

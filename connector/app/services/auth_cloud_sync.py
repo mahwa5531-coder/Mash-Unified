@@ -37,7 +37,7 @@ from app.services.auth_tokens import ensure_valid_token, is_bypass_enabled
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_WEBSITE_URL = "https://mahwa5531-coder.github.io/mash-website"
+DEFAULT_WEBSITE_URL = "https://ledgervouch.com"
 
 _PKCE_LOCK = threading.Lock()
 _ACTIVE_PKCE_VERIFIER: str | None = None

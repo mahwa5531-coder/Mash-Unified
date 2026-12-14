@@ -53,7 +53,7 @@ export interface SiteUrls {
   pricingUrl: string;
 }
 
-const DEFAULT_WEBSITE_URL = 'https://mahwa5531-coder.github.io/mash-website';
+const DEFAULT_WEBSITE_URL = 'https://ledgervouch.com';
 
 let cachedSiteUrls: SiteUrls = {
   websiteUrl: DEFAULT_WEBSITE_URL,
