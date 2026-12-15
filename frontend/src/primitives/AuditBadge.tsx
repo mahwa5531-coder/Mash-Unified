@@ -55,10 +55,10 @@ const STATUS_VARIANT_MAP: Record<string, AuditSemanticVariant> = {
   UNVERIFIED: 'danger',
   REJECTED: 'danger',
   QUALIFIED: 'danger',
+  'HIGH RISK': 'danger',
 
   'SIGNIFICANT DEFICIENCY': 'warning',
   'CONTROL DEFICIENCY': 'warning',
-  'HIGH RISK': 'warning',
   WARNING: 'warning',
   CAUTION: 'warning',
   'NEEDS REVIEW': 'warning',

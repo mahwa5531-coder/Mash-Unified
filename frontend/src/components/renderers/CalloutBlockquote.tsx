@@ -57,8 +57,10 @@ export function extractText(nodes: any): string {
 export function CalloutBlockquote({ children }: { children?: React.ReactNode }) {
   const rawText = extractText(children);
 
-  // 1. Check for standard GitHub alert or statutory color tags: [!NOTE], [!TIP], [!WARNING], [!INFO], [!CAUTION], etc.
-  const alertMatch = rawText.match(/^\s*\[!?(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO|QUESTION|TODO|SUCCESS|ERROR|DANGER|BUG|EXAMPLE|HINT|ABSTRACT|SUMMARY|EXCEPTION|MATERIAL WEAKNESS|FAIL|CONTROL DEFICIENCY|SIGNIFICANT DEFICIENCY|COMPLIANT|PASS|NO EXCEPTION|LOW RISK|HIGH RISK|MEDIUM RISK|CARO 2020|OBSERVATION|DISCLOSURE|RED|GREEN|AMBER|YELLOW|BLUE|NEUTRAL)\](?:\s*([^\n\r]+))?/i);
+  // 1. Check for standard GitHub alert, statutory tags, or any unlisted [!CUSTOM_TAG] (renders as neutral callout)
+  const alertMatch =
+    rawText.match(/^\s*\[!?(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO|QUESTION|TODO|SUCCESS|ERROR|DANGER|BUG|EXAMPLE|HINT|ABSTRACT|SUMMARY|EXCEPTION|MATERIAL WEAKNESS|FAIL|CONTROL DEFICIENCY|SIGNIFICANT DEFICIENCY|COMPLIANT|PASS|NO EXCEPTION|LOW RISK|HIGH RISK|MEDIUM RISK|CARO 2020|OBSERVATION|DISCLOSURE|RED|GREEN|AMBER|YELLOW|BLUE|NEUTRAL)\](?:\s*([^\n\r]+))?/i) ||
+    rawText.match(/^\s*\[!([A-Z0-9][A-Z0-9 _/-]{1,30})\](?:\s*([^\n\r]+))?/i);
   if (alertMatch) {
     const tag = alertMatch[1].toUpperCase();
     const trailingTitle = alertMatch[2]?.trim();
