@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Download, Loader2, ExternalLink, AlertCircle, Check, RefreshCw } from 'lucide-react';
+import { Download, Loader2, ExternalLink, AlertCircle, Check, RefreshCw, FileSpreadsheet } from 'lucide-react';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { extractResponseSignature, getRemoteFileSignature, subscribeFocusRefresh } from '@/services/files';
 import { FluentExcelLogo } from '@/primitives/FileLogos';
@@ -273,29 +273,31 @@ export function ExcelViewerCard({
             <span className="text-xs font-medium">Loading workbook data...</span>
           </div>
         ) : loadError ? (
-          <div className="flex flex-col items-center justify-center h-full w-full p-8 text-center text-zinc-500 gap-3">
-            <div className="w-10 h-10 rounded-full bg-amber-500/10 flex items-center justify-center text-amber-500 mb-1">
-              <AlertCircle size={22} />
+          <div className="flex flex-col items-center justify-center h-full w-full p-8 text-center select-none font-sans">
+            <div className="w-10 h-10 rounded-xl bg-zinc-200/70 dark:bg-white/[0.05] border border-zinc-300/60 dark:border-white/[0.08] flex items-center justify-center text-zinc-500 dark:text-zinc-400 mb-2.5 shadow-2xs">
+              <FileSpreadsheet size={18} strokeWidth={1.75} />
             </div>
-            <h4 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Unable to load spreadsheet</h4>
-            <p className="text-xs text-zinc-500 max-w-sm">{loadError}</p>
-            <div className="flex items-center gap-2 mt-2">
+            <h4 className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200 tracking-tight">Unable to preview workbook</h4>
+            <p className="text-[12px] text-zinc-500 dark:text-zinc-400 mt-1 max-w-xs leading-relaxed">
+              In-app preview could not render this file. Your workbook on disk is unaffected.
+            </p>
+            <div className="flex items-center gap-2 mt-3.5">
               <button
                 type="button"
                 onClick={loadWorkbookBytes}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none cursor-pointer transition-all bg-zinc-100 hover:bg-zinc-200 dark:bg-white/[0.05] dark:hover:bg-white/[0.10] text-zinc-700 dark:text-zinc-300 border border-zinc-200/90 dark:border-white/[0.08]"
               >
-                <RefreshCw size={12} />
+                <RefreshCw size={11} />
                 <span>Retry</span>
               </button>
-              <a
-                href={downloadUrl}
-                download={displayName}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white"
+              <button
+                type="button"
+                onClick={handleOpenInExcel}
+                className="inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none cursor-pointer transition-all bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.09] dark:hover:bg-white/[0.15] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.14] shadow-2xs"
               >
-                <Download size={12} />
-                <span>Download File</span>
-              </a>
+                <ExternalLink size={11} />
+                <span>Open in Excel</span>
+              </button>
             </div>
           </div>
         ) : arrayBuffer ? (
@@ -305,6 +307,7 @@ export function ExcelViewerCard({
             isDark={isDark}
             readOnly={true}
             allowResizeInReadOnly={true}
+            onOpenExternal={handleOpenInExcel}
             downloadUrl={downloadUrl}
           />
         ) : null}

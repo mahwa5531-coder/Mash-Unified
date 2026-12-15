@@ -2,7 +2,7 @@
 
 import React from 'react';
 import dynamic from 'next/dynamic';
-import { Loader2, AlertCircle, Download } from 'lucide-react';
+import { Loader2, ExternalLink, FileSpreadsheet } from 'lucide-react';
 
 // Dynamically import XlsxViewer with SSR disabled for browser WebAssembly execution.
 // Turbopack bundles duke_sheets_wasm_bg.wasm, office_charts*.wasm, and xlsx-worker.js
@@ -39,7 +39,9 @@ export interface ExcelViewerProps {
   className?: string;
   /** Container height */
   height?: React.CSSProperties['height'];
-  /** Optional download URL if the workbook exceeds large-file thresholds */
+  /** Optional callback to open the workbook directly in Microsoft Excel */
+  onOpenExternal?: () => void;
+  /** Optional download URL fallback when external launch is unavailable */
   downloadUrl?: string;
 }
 
@@ -58,6 +60,7 @@ export function ExcelViewer({
   showImages = true,
   className = 'w-full h-full',
   height = '100%',
+  onOpenExternal,
   downloadUrl,
 }: ExcelViewerProps) {
   return (
@@ -70,27 +73,39 @@ export function ExcelViewer({
         allowResizeInReadOnly={allowResizeInReadOnly}
         showDefaultToolbar={showDefaultToolbar}
         showImages={showImages}
+        maxFileSizeBytes={50 * 1024 * 1024}
         className="w-full h-full"
         height={height}
         fileTooLargeState={(props) => (
-          <div className="flex flex-col items-center justify-center p-8 text-center h-full">
-            <AlertCircle className="w-8 h-8 text-amber-500 mb-2" />
-            <h3 className="text-sm font-semibold mb-1">
+          <div className="flex flex-col items-center justify-center p-8 text-center h-full select-none font-sans">
+            <div className="w-10 h-10 rounded-xl bg-zinc-200/70 dark:bg-white/[0.05] border border-zinc-300/60 dark:border-white/[0.08] flex items-center justify-center text-zinc-500 dark:text-zinc-400 mb-2.5 shadow-2xs">
+              <FileSpreadsheet size={18} strokeWidth={1.75} />
+            </div>
+            <h3 className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200 tracking-tight">
               Large Workbook ({(props.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB)
             </h3>
-            <p className="text-xs text-zinc-500 mb-4 max-w-xs">
-              This file exceeds the preview limit of {(props.maxFileSizeBytes / (1024 * 1024)).toFixed(0)} MB. Download to view locally.
+            <p className="text-[12px] text-zinc-500 dark:text-zinc-400 mt-1 max-w-xs leading-relaxed">
+              Too large for in-app preview ({(props.maxFileSizeBytes / (1024 * 1024)).toFixed(0)} MB limit). Open directly in Microsoft Excel from your workspace.
             </p>
-            {downloadUrl && (
+            {onOpenExternal ? (
+              <button
+                type="button"
+                onClick={onOpenExternal}
+                className="mt-3.5 inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none cursor-pointer transition-all bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.09] dark:hover:bg-white/[0.15] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.14] shadow-2xs"
+              >
+                <ExternalLink size={11} />
+                <span>Open in Excel</span>
+              </button>
+            ) : downloadUrl ? (
               <a
                 href={downloadUrl}
                 download={fileName}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="mt-3.5 inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none transition-all bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.09] dark:hover:bg-white/[0.15] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.14] shadow-2xs"
               >
-                <Download size={12} />
-                <span>Download File</span>
+                <ExternalLink size={11} />
+                <span>Open File</span>
               </a>
-            )}
+            ) : null}
           </div>
         )}
       />
