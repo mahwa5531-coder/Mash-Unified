@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Loader2, ExternalLink, AlertCircle, Check, RefreshCw, FileSpreadsheet } from 'lucide-react';
+import { Loader2, ExternalLink, AlertCircle, Check, FileSpreadsheet } from 'lucide-react';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { extractResponseSignature, getRemoteFileSignature, subscribeFocusRefresh } from '@/services/files';
 import { FluentExcelLogo } from '@/primitives/FileLogos';
@@ -161,43 +161,43 @@ export function ExcelViewerCard({
 
   return (
     <div className="flex flex-col h-full w-full bg-[var(--bg-app)] overflow-hidden select-none">
-      {/* Compact Desktop Excel Bar */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/70 dark:bg-zinc-900/40 shrink-0 gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-5 h-5 rounded bg-emerald-500/10 dark:bg-emerald-500/20 flex items-center justify-center shrink-0">
-            <FluentExcelLogo size={14} />
-          </div>
-          <span className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
-            Excel Workbook
-          </span>
-          {arrayBuffer && (
+      {/* Compact Desktop Excel Bar (only shown when workbook is loaded) */}
+      {arrayBuffer && !loadError && (
+        <div className="flex items-center justify-between px-3 py-1.5 border-b border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/70 dark:bg-zinc-900/40 shrink-0 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-5 h-5 rounded bg-emerald-500/10 dark:bg-emerald-500/20 flex items-center justify-center shrink-0">
+              <FluentExcelLogo size={14} />
+            </div>
+            <span className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
+              Excel Workbook
+            </span>
             <span className="text-[10.5px] text-zinc-400 font-mono">
               · {(arrayBuffer.byteLength / 1024).toFixed(0)} KB
             </span>
-          )}
-        </div>
+          </div>
 
-        <button
-          type="button"
-          onClick={handleOpenInExcel}
-          disabled={isOpening}
-          id="btn-open-in-excel"
-          className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-medium leading-none select-none outline-none transition-all duration-150 cursor-pointer active:scale-[0.97] bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.12] shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
-          title="Open file in Microsoft Excel on your desktop"
-        >
-          {isOpening ? (
-            <>
-              <Loader2 size={11} className="animate-spin" />
-              <span>Launching...</span>
-            </>
-          ) : (
-            <>
-              <ExternalLink size={10} className="opacity-80" />
-              <span>Open in Excel</span>
-            </>
-          )}
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={handleOpenInExcel}
+            disabled={isOpening}
+            id="btn-open-in-excel"
+            className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-medium leading-none select-none outline-none transition-all duration-150 cursor-pointer active:scale-[0.97] bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.12] shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+            title="Open file in Microsoft Excel on your desktop"
+          >
+            {isOpening ? (
+              <>
+                <Loader2 size={11} className="animate-spin" />
+                <span>Launching...</span>
+              </>
+            ) : (
+              <>
+                <ExternalLink size={10} className="opacity-80" />
+                <span>Open in Excel</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Status banner (if any) */}
       {statusFeedback && (
@@ -237,11 +237,22 @@ export function ExcelViewerCard({
             <div className="flex items-center gap-2 mt-3.5">
               <button
                 type="button"
-                onClick={loadWorkbookBytes}
-                className="inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none cursor-pointer transition-all bg-zinc-100 hover:bg-zinc-200 dark:bg-white/[0.05] dark:hover:bg-white/[0.10] text-zinc-700 dark:text-zinc-300 border border-zinc-200/90 dark:border-white/[0.08]"
+                onClick={handleOpenInExcel}
+                disabled={isOpening}
+                id="btn-open-in-excel"
+                className="inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none cursor-pointer transition-all bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.09] dark:hover:bg-white/[0.15] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.14] shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <RefreshCw size={11} />
-                <span>Retry</span>
+                {isOpening ? (
+                  <>
+                    <Loader2 size={11} className="animate-spin" />
+                    <span>Launching...</span>
+                  </>
+                ) : (
+                  <>
+                    <ExternalLink size={11} />
+                    <span>Open in Excel</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
