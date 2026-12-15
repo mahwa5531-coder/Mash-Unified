@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { X, ZoomIn, ZoomOut, RotateCcw, RefreshCw, AlertCircle, Loader2 } from "lucide-react";
+import { X, ZoomIn, ZoomOut, RotateCcw, Loader2, GitBranch } from "lucide-react";
+import { VisualFallbackCard } from "./VisualFallbackCard";
 import Panzoom, { type PanzoomObject } from "@panzoom/panzoom";
 import { useTurnViewport } from "@/features/chat/context/TurnViewportContext";
 import { cn } from "@/lib/utils";
@@ -403,30 +404,16 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
       );
     }
     return (
-      <div className="my-2 rounded-lg border border-amber-500/20 bg-amber-500/5 dark:bg-amber-950/20 p-3 text-xs font-mono">
-        <div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-amber-500/10 text-amber-600 dark:text-amber-400">
-          <div className="flex items-center gap-1.5">
-            <AlertCircle size={14} />
-            <span className="font-semibold text-[11px] uppercase tracking-wider">Mermaid Syntax Preview</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setLoading(true);
-              setError(null);
-              setRetryKey((k) => k + 1);
-            }}
-            className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-amber-500/30 hover:bg-amber-500/10 transition-colors cursor-pointer text-amber-600 dark:text-amber-300"
-            title="Retry diagram render"
-          >
-            <RefreshCw size={11} />
-            <span>Retry</span>
-          </button>
-        </div>
-        <pre className="whitespace-pre-wrap text-foreground/80 overflow-x-auto text-[11px] leading-relaxed">
-          {chart}
-        </pre>
-      </div>
+      <VisualFallbackCard
+        icon={<GitBranch size={18} strokeWidth={1.75} />}
+        title="Unable to display diagram"
+        description="This workflow visual could not be formatted cleanly."
+        onRetry={() => {
+          setLoading(true);
+          setError(null);
+          setRetryKey((k) => k + 1);
+        }}
+      />
     );
   }
 

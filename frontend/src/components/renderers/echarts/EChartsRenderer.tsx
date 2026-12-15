@@ -4,7 +4,8 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { createPortal } from 'react-dom';
 import type * as EChartsCoreType from 'echarts/core';
 import type { ECharts } from 'echarts/core';
-import { AlertCircle, BarChart3, Download, Grid2x2, Loader2, Maximize2, X } from 'lucide-react';
+import { BarChart3, Download, Grid2x2, Loader2, Maximize2, X } from 'lucide-react';
+import { VisualFallbackCard } from '../VisualFallbackCard';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { cn } from '@/lib/utils';
 import { sanitizeChartOption } from './sanitizeChartOption';
@@ -266,6 +267,7 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   const [decal, setDecal] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const cardRef = useRef<HTMLDivElement>(null);
   const inlineInstanceRef = useRef<ECharts | null>(null);
   const modalInstanceRef = useRef<ECharts | null>(null);
@@ -277,7 +279,7 @@ export const EChartsRenderer = memo(function EChartsRenderer({
 
   const parsed = useMemo(
     () => (isStreaming ? null : sanitizeChartOption(spec, { decal, isDark, interactiveZoom: isViewer, variant })),
-    [spec, isStreaming, decal, isDark, isViewer, variant]
+    [spec, isStreaming, decal, isDark, isViewer, variant, retryNonce]
   );
 
   const modalParsed = useMemo(
@@ -320,14 +322,16 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   const errorMessage = (parsed && !parsed.ok ? parsed.error : null) || renderError;
   if (!parsed || !parsed.ok || errorMessage) {
     return (
-      <div className="my-2 rounded-lg border border-amber-500/20 bg-amber-500/5 dark:bg-amber-950/20 p-3 text-xs font-mono">
-        <div className="flex items-center gap-1.5 mb-2 pb-1.5 border-b border-amber-500/15 text-amber-600 dark:text-amber-400">
-          <AlertCircle size={14} />
-          <span className="font-semibold text-[11px] uppercase tracking-wider">Chart JSON Preview</span>
-          {errorMessage && <span className="text-[11px] font-normal opacity-80 truncate">({errorMessage})</span>}
-        </div>
-        <pre className="whitespace-pre-wrap text-foreground/80 overflow-x-auto text-[11px] leading-relaxed max-h-60">{spec}</pre>
-      </div>
+      <VisualFallbackCard
+        icon={<BarChart3 size={18} strokeWidth={1.75} />}
+        title="Unable to display chart"
+        description="This visual could not be plotted automatically. Your numerical figures above are unaffected."
+        onRetry={() => {
+          setRenderError(null);
+          setRetryNonce((n) => n + 1);
+        }}
+        className={isViewer ? 'my-0' : undefined}
+      />
     );
   }
 
