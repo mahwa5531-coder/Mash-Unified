@@ -37,7 +37,10 @@ function getECharts(): Promise<typeof EChartsCoreType> {
         CanvasRenderer,
       ]);
       return echarts;
-    })();
+    })().catch((err) => {
+      echartsPromise = null;
+      throw err;
+    });
   }
   return echartsPromise;
 }
@@ -321,15 +324,16 @@ export const EChartsRenderer = memo(function EChartsRenderer({
 
   const errorMessage = (parsed && !parsed.ok ? parsed.error : null) || renderError;
   if (!parsed || !parsed.ok || errorMessage) {
+    const canRetry = Boolean(parsed?.ok && renderError);
     return (
       <VisualFallbackCard
         icon={<BarChart3 size={18} strokeWidth={1.75} />}
         title="Unable to display chart"
         description="This visual could not be plotted automatically. Your numerical figures above are unaffected."
-        onRetry={() => {
+        onRetry={canRetry ? () => {
           setRenderError(null);
           setRetryNonce((n) => n + 1);
-        }}
+        } : undefined}
         className={isViewer ? 'my-0' : undefined}
       />
     );

@@ -140,13 +140,17 @@ export function fallbackSanitize(chart: string): string {
 let pelePromise: Promise<typeof import("pele")> | null = null;
 function getPele() {
   if (!pelePromise) {
-    pelePromise = import("pele");
+    pelePromise = import("pele").catch((err) => {
+      pelePromise = null;
+      throw err;
+    });
   }
   return pelePromise;
 }
 
 export default function MermaidRenderer({ chart, isStreaming = false }: MermaidRendererProps) {
   const [error, setError] = useState<string | null>(null);
+  const [isEngineError, setIsEngineError] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [retryKey, setRetryKey] = useState<number>(0);
   const [isRendered, setIsRendered] = useState<boolean>(false);
@@ -184,6 +188,7 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
 
     setLoading(true);
     setError(null);
+    setIsEngineError(false);
 
     getPele().then((pele) => {
       if (isCancelled || !inlineContainerRef.current) return;
@@ -238,6 +243,7 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
       }
     }).catch((err) => {
       if (!isCancelled) {
+        setIsEngineError(true);
         setError(err?.message || "Failed to load diagram engine");
         setLoading(false);
       }
@@ -408,11 +414,12 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
         icon={<GitBranch size={18} strokeWidth={1.75} />}
         title="Unable to display diagram"
         description="This workflow visual could not be formatted cleanly."
-        onRetry={() => {
+        onRetry={isEngineError ? () => {
           setLoading(true);
           setError(null);
+          setIsEngineError(false);
           setRetryKey((k) => k + 1);
-        }}
+        } : undefined}
       />
     );
   }
