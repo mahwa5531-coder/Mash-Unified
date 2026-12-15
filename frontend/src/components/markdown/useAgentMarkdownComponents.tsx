@@ -110,14 +110,9 @@ function InlineMarkdownImage({
             {caption || filename}
           </span>
 
-          {/* Dynamic Path Pill */}
-          <span className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-mono text-[11px] bg-zinc-200/70 dark:bg-white/[0.06] text-zinc-600 dark:text-zinc-400 border border-zinc-300/50 dark:border-white/[0.08] max-w-md truncate">
-            {cleanPath}
-          </span>
-
           {/* Dynamic Explanatory Message */}
-          <span className="block mt-2 text-xs text-zinc-500 dark:text-zinc-400 max-w-xs leading-relaxed">
-            Image file no longer exists at this path. It may have been moved, renamed, or deleted from disk.
+          <span className="block mt-1.5 text-xs text-zinc-500 dark:text-zinc-400 max-w-xs leading-relaxed">
+            Image could not be found. It may have been moved, renamed, or deleted.
           </span>
         </span>
       </span>
