@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Download, Loader2, ExternalLink, AlertCircle, Check, RefreshCw, FileSpreadsheet } from 'lucide-react';
+import { Loader2, ExternalLink, AlertCircle, Check, RefreshCw, FileSpreadsheet } from 'lucide-react';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { extractResponseSignature, getRemoteFileSignature, subscribeFocusRefresh } from '@/services/files';
 import { FluentExcelLogo } from '@/primitives/FileLogos';
@@ -32,8 +32,6 @@ export function ExcelViewerCard({
   const [isLoadingFile, setIsLoadingFile] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isOpening, setIsOpening] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
-  const downloadTimerRef = useRef<NodeJS.Timeout | null>(null);
   const loadedSignatureRef = useRef<string | null>(null);
 
   const [statusFeedback, setStatusFeedback] = useState<{
@@ -42,18 +40,9 @@ export function ExcelViewerCard({
   } | null>(null);
 
   const displayName = filename || (path ? path.split(/[/\\]/).pop() : 'Workbook.xlsx') || 'Workbook.xlsx';
-  const ext = displayName.includes('.') ? displayName.split('.').pop()?.toLowerCase() : 'xlsx';
-  const baseName = ext ? displayName.slice(0, -(ext.length + 1)) : displayName;
 
   const targetPath = path || filename;
   const downloadUrl = `${BASE_URL}/files/content?path=${encodeURIComponent(targetPath)}&raw=true${sessionQuery}`;
-
-  // Cleanup download feedback timer on unmount
-  useEffect(() => {
-    return () => {
-      if (downloadTimerRef.current) clearTimeout(downloadTimerRef.current);
-    };
-  }, []);
 
   // Fetch workbook binary bytes
   const loadWorkbookBytes = useCallback(async () => {
@@ -170,80 +159,44 @@ export function ExcelViewerCard({
     }
   };
 
-  const handleDownloadClick = () => {
-    setDownloaded(true);
-    if (downloadTimerRef.current) clearTimeout(downloadTimerRef.current);
-    downloadTimerRef.current = setTimeout(() => {
-      setDownloaded(false);
-    }, 4000);
-  };
-
   return (
     <div className="flex flex-col h-full w-full bg-[var(--bg-app)] overflow-hidden select-none">
-      {/* Sleek Excel Action Subheader */}
+      {/* Compact Desktop Excel Bar */}
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/70 dark:bg-zinc-900/40 shrink-0 gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-5 h-5 rounded bg-emerald-500/10 dark:bg-emerald-500/20 flex items-center justify-center shrink-0">
             <FluentExcelLogo size={14} />
           </div>
-          <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate" title={displayName}>
-            {baseName}
+          <span className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
+            Excel Workbook
           </span>
-          {ext && (
-            <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
-              .{ext}
-            </span>
-          )}
           {arrayBuffer && (
-            <span className="hidden sm:inline-block text-[10.5px] text-zinc-400 font-mono">
-              ({(arrayBuffer.byteLength / 1024).toFixed(0)} KB)
+            <span className="text-[10.5px] text-zinc-400 font-mono">
+              · {(arrayBuffer.byteLength / 1024).toFixed(0)} KB
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenInExcel}
-            disabled={isOpening}
-            id="btn-open-in-excel"
-            className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded text-[11px] font-medium leading-none select-none outline-none transition-all duration-150 cursor-pointer active:scale-[0.97] bg-[#107C41] hover:bg-[#0E6B38] text-white shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
-            title="Open file in Microsoft Excel on your desktop"
-          >
-            {isOpening ? (
-              <>
-                <Loader2 size={11} className="animate-spin" />
-                <span>Launching...</span>
-              </>
-            ) : (
-              <>
-                <span>Open in Excel</span>
-                <ExternalLink size={10} className="opacity-80" />
-              </>
-            )}
-          </button>
-
-          <a
-            href={downloadUrl}
-            download={displayName}
-            id="link-download-excel"
-            onClick={handleDownloadClick}
-            className="inline-flex items-center gap-1.5 h-6 px-2 rounded text-[11px] font-medium leading-none select-none outline-none transition-all duration-150 cursor-pointer active:scale-[0.97] bg-zinc-200/60 hover:bg-zinc-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-zinc-700 dark:text-zinc-200 border border-zinc-300/40 dark:border-white/[0.08]"
-            title="Download workbook locally"
-          >
-            {downloaded ? (
-              <>
-                <Check size={11} className="text-emerald-500" />
-                <span className="text-emerald-600 dark:text-emerald-400">Saved</span>
-              </>
-            ) : (
-              <>
-                <Download size={11} />
-                <span>Download</span>
-              </>
-            )}
-          </a>
-        </div>
+        <button
+          type="button"
+          onClick={handleOpenInExcel}
+          disabled={isOpening}
+          id="btn-open-in-excel"
+          className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-medium leading-none select-none outline-none transition-all duration-150 cursor-pointer active:scale-[0.97] bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.12] shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+          title="Open file in Microsoft Excel on your desktop"
+        >
+          {isOpening ? (
+            <>
+              <Loader2 size={11} className="animate-spin" />
+              <span>Launching...</span>
+            </>
+          ) : (
+            <>
+              <ExternalLink size={10} className="opacity-80" />
+              <span>Open in Excel</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Status banner (if any) */}
@@ -289,14 +242,6 @@ export function ExcelViewerCard({
               >
                 <RefreshCw size={11} />
                 <span>Retry</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenInExcel}
-                className="inline-flex items-center gap-1.5 h-[25px] px-3 rounded-full font-sans text-[11.5px] font-medium leading-none cursor-pointer transition-all bg-zinc-900 hover:bg-zinc-800 dark:bg-white/[0.09] dark:hover:bg-white/[0.15] text-white dark:text-zinc-100 border border-zinc-800 dark:border-white/[0.14] shadow-2xs"
-              >
-                <ExternalLink size={11} />
-                <span>Open in Excel</span>
               </button>
             </div>
           </div>
