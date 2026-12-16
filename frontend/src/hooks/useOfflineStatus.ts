@@ -28,7 +28,7 @@ export function useOfflineStatus(
     setBrowserOffline(offlineNow);
     if (offlineNow) return false;
     try {
-      const user = await fetchAuthMe();
+      const user = await fetchAuthMe(true);
       if (user && (user.authenticated || user.offline)) {
         onAuthUserChange(user);
         if (user.authenticated) {

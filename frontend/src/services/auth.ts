@@ -39,6 +39,15 @@ export interface AuthUser {
   quota?: QuotaInfo;
   usage?: UsageInfo;
   limits?: Record<string, number>;
+  models?: string[];
+  runtime?: {
+    default_model?: string;
+    max_context_tokens?: number;
+    max_output_tokens?: number;
+    stream_idle_timeout_s?: number;
+    stream_max_duration_s?: number;
+    model_specs?: Record<string, { max_context_tokens?: number; max_output_tokens?: number }>;
+  };
   credits_remaining?: number;
   accounts?: Array<{
     email: string;

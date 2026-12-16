@@ -732,3 +732,93 @@ async def test_concurrent_refresh_is_single_flight(monkeypatch):
     cv.clear_vault()
 
 
+def test_bypass_auth_requires_non_frozen_and_non_production(monkeypatch):
+    """MASH_BYPASS_AUTH must stay disabled in frozen builds or when MASH_ENV=production."""
+    import sys
+    from app.services.auth_tokens import is_bypass_enabled
+
+    monkeypatch.setenv("MASH_BYPASS_AUTH", "true")
+    monkeypatch.setenv("MASH_ENV", "production")
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert is_bypass_enabled() is False
+
+    monkeypatch.setenv("MASH_ENV", "development")
+    assert is_bypass_enabled() is True
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert is_bypass_enabled() is False
+
+
+@pytest.mark.anyio
+async def test_runtime_limits_sync_vault_cold_boot_and_setup_model(monkeypatch, tmp_path):
+    """Synced /v1/me runtime limits survive cold boot in DPAPI vault and apply in setup_sandbox_and_model."""
+    from pathlib import Path
+    import nexau.archs.platform.crypto_vault as cv
+    from nexau import AgentConfig
+    from app.client import MAShClient
+    from app.services.auth_cloud_sync import sync_user_account_state
+    from app.services.chat_session_prep import setup_sandbox_and_model
+
+    monkeypatch.delenv("LLM_MAX_CONTEXT_TOKENS", raising=False)
+    monkeypatch.delenv("LLM_STREAM_IDLE_TIMEOUT", raising=False)
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("MASH_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    cv.clear_vault()
+    cv._IN_MEMORY_AUTH_META.clear()
+    cv.save_secure_vault(
+        {"active_account": "rt@mash.local", "refresh_token": "rt_sync_1"},
+        meta_dict={"authenticated": True, "email": "rt@mash.local"},
+    )
+
+    async def mock_get_me(self, token: str):
+        return {
+            "user": {"email": "rt@mash.local", "display_name": "RT User"},
+            "plan": {"code": "pro", "name": "Pro"},
+            "models": ["anthropic/claude-sonnet-5.5", "glm5.3-flash"],
+            "runtime": {
+                "default_model": "anthropic/claude-sonnet-5.5",
+                "max_context_tokens": 200000,
+                "max_output_tokens": 16384,
+                "stream_idle_timeout_s": 300,
+                "model_specs": {
+                    "anthropic/claude-sonnet-5.5": {"max_context_tokens": 200000, "max_output_tokens": 16384},
+                    "glm5.3-flash": {"max_context_tokens": 128000, "max_output_tokens": 16384},
+                },
+            },
+        }
+
+    monkeypatch.setattr(MAShClient, "get_me", mock_get_me)
+    await sync_user_account_state(token="jwt_sync_ok")
+
+    # Simulate cold boot: wipe RAM meta, restore from DPAPI vault
+    cv._IN_MEMORY_AUTH_META.clear()
+    restored = cv.get_auth_metadata()
+    assert restored.get("runtime", {}).get("max_context_tokens") == 200000
+
+    manifest = Path(__file__).resolve().parent.parent / "app" / "resources" / "main_agent.yaml"
+    base_cfg = AgentConfig.from_yaml(manifest)
+
+    # 1. Default mash/auto picks synced 200k + 300s idle timeout
+    resolved_ctx = {"working_directory": str(tmp_path), "brain_directory": str(tmp_path)}
+    cfg_auto = setup_sandbox_and_model(base_cfg, resolved_ctx, live_token="jwt_sync_ok")
+    assert cfg_auto.max_context_tokens == 200000
+    assert cfg_auto.llm_config.get_stream_idle_timeout() == 300.0
+
+    # 2. Explicit model override resolves per-model spec (128k for glm5.3-flash)
+    cfg_flash = setup_sandbox_and_model(
+        base_cfg,
+        {"working_directory": str(tmp_path), "brain_directory": str(tmp_path), "model": "glm5.3-flash"},
+        live_token="jwt_sync_ok",
+    )
+    assert cfg_flash.max_context_tokens == 128000
+    assert cfg_flash.llm_config.model == "glm5.3-flash"
+
+    # 3. Unsynced cloud session falls back safely to 128k instead of 1M
+    cv.clear_vault()
+    cv._IN_MEMORY_AUTH_META.clear()
+    cfg_fallback = setup_sandbox_and_model(base_cfg, resolved_ctx, live_token="jwt_unsynced")
+    assert cfg_fallback.max_context_tokens == 128000
+    cv.clear_vault()
+
+

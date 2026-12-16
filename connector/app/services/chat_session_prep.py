@@ -12,6 +12,7 @@ import copy
 import logging
 import os
 import re
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -339,21 +340,71 @@ def setup_sandbox_and_model(
         return None
 
     llm_cfg = getattr(effective_agent_config, "llm_config", None)
+    cfg_updates: dict[str, Any] = {}
     if llm_cfg:
+        ctx_model = resolved_context.get("model")
         env_model = os.getenv("MASH_MODEL") or os.getenv("LLM_MODEL") or os.getenv("OPENAI_MODEL")
         target_model = (
-            env_model
-            if (not llm_cfg.model or llm_cfg.model == "mash/auto") and env_model
-            else (llm_cfg.model or "mash/auto")
+            str(ctx_model)
+            if isinstance(ctx_model, str) and ctx_model.strip()
+            else (
+                env_model
+                if (not llm_cfg.model or llm_cfg.model == "mash/auto") and env_model
+                else (llm_cfg.model or "mash/auto")
+            )
         )
         api_key = live_token or llm_cfg.api_key or "bearer-pending-auth"
-        if llm_cfg.api_key != api_key or llm_cfg.model != target_model:
+
+        runtime: dict[str, Any] = {}
+        try:
+            from nexau.archs.platform.crypto_vault import get_auth_metadata, load_secure_vault
+
+            meta = get_auth_metadata()
+            if isinstance(meta.get("runtime"), dict):
+                runtime = meta["runtime"]
+            else:
+                vault = load_secure_vault() or {}
+                if isinstance(vault.get("runtime"), dict):
+                    runtime = vault["runtime"]
+        except Exception:
+            pass
+
+        is_frozen = getattr(sys, "frozen", False)
+        env_ctx = None if is_frozen else os.getenv("LLM_MAX_CONTEXT_TOKENS")
+        model_specs = runtime.get("model_specs") if isinstance(runtime.get("model_specs"), dict) else {}
+        spec = model_specs.get(target_model) if isinstance(model_specs.get(target_model), dict) else None
+        synced_ctx = (spec or {}).get("max_context_tokens") or runtime.get("max_context_tokens")
+
+        target_ctx: int | None = None
+        if env_ctx and str(env_ctx).isdigit() and int(env_ctx) > 0:
+            target_ctx = int(env_ctx)
+        elif isinstance(synced_ctx, (int, float)) and int(synced_ctx) > 0:
+            target_ctx = int(synced_ctx)
+        elif live_token and live_token != "bearer-pending-auth" and (is_frozen or not os.getenv("LLM_BASE_URL")):
+            # ponytail: conservative 128k ceiling before first /v1/me sync prevents 1M compaction delay on 128k/200k models.
+            target_ctx = 128000
+
+        if target_ctx and getattr(effective_agent_config, "max_context_tokens", None) != target_ctx:
+            cfg_updates["max_context_tokens"] = target_ctx
+
+        env_idle = None if is_frozen else os.getenv("LLM_STREAM_IDLE_TIMEOUT")
+        synced_idle = runtime.get("stream_idle_timeout_s")
+        target_idle_ms = (
+            int(float(synced_idle) * 1000)
+            if not env_idle and isinstance(synced_idle, (int, float)) and synced_idle > 0
+            else None
+        )
+
+        if (
+            llm_cfg.api_key != api_key
+            or llm_cfg.model != target_model
+            or (target_idle_ms and getattr(llm_cfg, "stream_idle_timeout_ms", None) != target_idle_ms)
+        ):
             new_llm = copy.copy(llm_cfg)
             new_llm.api_key, new_llm.model = api_key, target_model
-            if hasattr(effective_agent_config, "model_copy"):
-                effective_agent_config = effective_agent_config.model_copy(update={"llm_config": new_llm})
-            else:
-                effective_agent_config.llm_config = new_llm
+            if target_idle_ms:
+                new_llm.stream_idle_timeout_ms = target_idle_ms
+            cfg_updates["llm_config"] = new_llm
 
     cur_sb = getattr(effective_agent_config, "sandbox_config", None)
     new_sb = (
@@ -361,7 +412,9 @@ def setup_sandbox_and_model(
         if cur_sb and hasattr(cur_sb, "model_copy")
         else LocalSandboxConfig(work_dir=target_work_dir)
     )
+    cfg_updates["sandbox_config"] = new_sb
     if hasattr(effective_agent_config, "model_copy"):
-        return effective_agent_config.model_copy(update={"sandbox_config": new_sb})
-    effective_agent_config.sandbox_config = new_sb
+        return effective_agent_config.model_copy(update=cfg_updates)
+    for k, v in cfg_updates.items():
+        setattr(effective_agent_config, k, v)
     return effective_agent_config

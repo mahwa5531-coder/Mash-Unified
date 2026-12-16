@@ -50,8 +50,12 @@ def _get_refresh_lock() -> asyncio.Lock:
 
 
 def is_bypass_enabled() -> bool:
-    """Return True when local development auth bypass is active (never in frozen builds)."""
-    return not getattr(sys, "frozen", False) and os.getenv("MASH_BYPASS_AUTH", "").lower() in ("true", "1", "yes")
+    """Return True when local development auth bypass is active (never in frozen or production)."""
+    return (
+        not getattr(sys, "frozen", False)
+        and os.getenv("MASH_ENV", "production").lower() != "production"
+        and os.getenv("MASH_BYPASS_AUTH", "").lower() in ("true", "1", "yes")
+    )
 
 
 def token_expires_at(data: dict[str, Any]) -> int:

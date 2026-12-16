@@ -274,6 +274,8 @@ def get_auth_metadata() -> dict[str, Any]:
             "name": acc_info.get("name") or "User",
             "plan": acc_info.get("plan"),
             "credits_remaining": acc_info.get("credits_remaining"),
+            "runtime": vault.get("runtime"),
+            "runtime_synced_at": vault.get("runtime_synced_at"),
             "accounts": [
                 {
                     "email": acc.get("email"),

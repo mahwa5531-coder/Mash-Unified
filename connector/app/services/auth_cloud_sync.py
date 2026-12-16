@@ -22,6 +22,7 @@ import logging
 import os
 import secrets
 import threading
+import time
 from typing import Any
 
 import httpx
@@ -38,6 +39,7 @@ from app.services.auth_tokens import ensure_valid_token, is_bypass_enabled
 logger = logging.getLogger(__name__)
 
 DEFAULT_WEBSITE_URL = "https://ledgervouch.com"
+_RUNTIME_SYNC_TTL_S = 300
 
 _PKCE_LOCK = threading.Lock()
 _ACTIVE_PKCE_VERIFIER: str | None = None
@@ -149,6 +151,12 @@ async def sync_user_account_state(token: str | None = None) -> dict[str, Any] | 
             meta["quota"] = quota_data
 
         vault = load_secure_vault() or {}
+        if isinstance(data.get("runtime"), dict):
+            synced_at = int(time.time())
+            meta["runtime"] = data["runtime"]
+            meta["runtime_synced_at"] = synced_at
+            vault["runtime"] = data["runtime"]
+            vault["runtime_synced_at"] = synced_at
         save_secure_vault(vault, meta)
         return data
     except httpx.HTTPStatusError as exc:
@@ -207,10 +215,15 @@ async def get_current_user_state(fresh: bool = False) -> dict[str, Any]:
                 offline_res["name"] = meta["name"]
             if meta.get("plan"):
                 offline_res["plan"] = meta["plan"]
+            if isinstance(meta.get("runtime"), dict):
+                offline_res["runtime"] = meta["runtime"]
             return offline_res
         return {"authenticated": False}
 
-    if fresh or not meta.get("quota"):
+    runtime_stale = not meta.get("runtime") or (
+        time.time() - float(meta.get("runtime_synced_at") or 0)
+    ) >= _RUNTIME_SYNC_TTL_S
+    if fresh or not meta.get("quota") or runtime_stale:
         await sync_user_account_state()
         meta = get_auth_metadata()
         if not meta.get("authenticated"):
@@ -228,6 +241,7 @@ async def get_current_user_state(fresh: bool = False) -> dict[str, Any]:
         "usage": meta.get("usage"),
         "limits": meta.get("limits"),
         "models": meta.get("models", []),
+        "runtime": meta.get("runtime"),
         "credits_remaining": meta.get("credits_remaining"),
         "accounts": meta.get("accounts", []),
         "has_access_token": bool(_IN_MEMORY_AUTH_META.get("access_token")),
