@@ -59,7 +59,7 @@
     "artifactName": "LedgerVouch-Setup-${version}.${ext}",
     "publish": {
       "provider": "generic",
-      "url": "https://download.mash-ai.workers.dev"
+      "url": "https://download.ledgervouch.com"
     },
     "win": {
       "target": [
