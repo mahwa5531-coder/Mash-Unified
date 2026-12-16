@@ -86,7 +86,7 @@ def audit_skill_tool(
     if action_clean in ["get_guide", "guide"]:
         guide_text = (
             "# Indian Statutory Audit Skills — Master Navigation Guide\n\n"
-            "This repository contains 72 specialized audit procedures across 17 domains:\n"
+            "This repository contains 73 specialized audit procedures across 17 domains:\n"
             "1. `01-engagement-and-planning`: Materiality (SA 320), Risk Assessment (SA 315), Sampling, Trial Balance.\n"
             "2. `02-revenue-and-receivables`: Cut-off, AR Confirmation (SA 505), Revenue Recognition (Ind AS 115).\n"
             "3. `03-procurement-and-payables`: Accounts Payable, 3-Way Match, Purchase Cut-off.\n"
@@ -98,7 +98,7 @@ def audit_skill_tool(
             "9. `09-equity`: Share Capital, Reserves & Surplus, Dividend Compliance.\n"
             "10. `10-journal-entries`: Management Override, Weekend/Round-sum JE Testing (SA 240).\n"
             "11. `11-payroll-and-hr`: Statutory Dues (PF/ESI/PT), Actuarial Valuation (AS 15 / Ind AS 19).\n"
-            "12. `12-taxation`: Income Tax Provision, GST GSTR-2B Reconciliation, Deferred Tax (AS 22).\n"
+            "12. `12-taxation`: Income Tax Provision & Sec 43B(h), Form 26 (Tax Act 2025) & Form 3CD, GST GSTR-2B Reconciliation, Deferred Tax (AS 22).\n"
             "13. `13-provisions-and-estimates`: Accounting Estimates (SA 540), Contingent Liabilities.\n"
             "14. `14-compliance-and-related-parties`: Companies Act 2013, Section 188 Related Parties, CARO 2020.\n"
             "15. `15-special-areas`: Going Concern (SA 570), Subsequent Events (SA 560), Fraud Risk (SA 240).\n"
@@ -108,7 +108,7 @@ def audit_skill_tool(
         )
         return {
             "content": guide_text,
-            "returnDisplay": "Loaded Statutory Audit Navigation Guide (72 Skills across 17 Domains)",
+            "returnDisplay": "Loaded Statutory Audit Navigation Guide (73 Skills across 17 Domains)",
         }
 
     # --------------------------------------------------------------------------

@@ -40,9 +40,12 @@ Verify GST compliance and balances. Test GSTR-1 vs books, GSTR-3B vs books, GSTR
 1. Obtain GST returns (GSTR-1, GSTR-3B, GSTR-2B) for all months — tie to annual books.
 2. Test GSTR-1 vs books — reconcile outward supplies (taxable value, IGST/CGST/SGST); IF mismatch → exception.
 3. Test GSTR-3B vs books — reconcile output tax, ITC claimed, net tax payable; IF GSTR-3B ITC > GSTR-2B ITC → disallowed.
-4. Test GSTR-2B vs ITC in books:
-   - Reconcile ITC per books with auto-populated GSTR-2B.
-   - IF supplier not filed GSTR-1 → ITC unavailable (Sec 16(2)(aa)); IF invoices not in GSTR-2B → defer ITC.
+4. Test GSTR-2B vs ITC in books using a deterministic 4-pass matching cascade:
+   - Pass 1 (Exact Match): Match on `Supplier GSTIN` + exact `Invoice No` + `Invoice Type` (invoice vs `CDNR` credit note with signed values).
+   - Pass 2 (Normalized Invoice Match): Normalize invoice strings (strip whitespace, leading zeros, hyphens/slashes) and match on `Supplier GSTIN` + normalized invoice + total tax within `±₹1.00` rounding tolerance.
+   - Pass 3 (Tax & Date Window Match): Flag remaining unmatched entries sharing `Supplier GSTIN` + similar taxable/tax value (`±₹1.00` or date shifted near month-end) as timing/format mismatches rather than missing ITC.
+   - Pass 4 (Exception Buckets): Classify remainder strictly into: *Matched*, *Matched within Tolerance*, *Value/Tax Mismatch*, *In Books Only (Supplier GSTR-1 Unfiled — ineligible u/s 16(2)(aa))*, *In GSTR-2B Only (Unrecorded/Timing)*, and *Blocked Credit u/s 17(5)*.
+   - Tie Books Total ITC vs GSTR-2B Total ITC vs GSTR-3B Claimed ITC cleanly with zero unexplained control variance.
 5. Test ITC eligibility (Sec 16) — verify registered supplier; invoice furnished; goods/services received; tax paid.
    - IF payment to vendor >180 days → reverse ITC with interest (Sec 16(2)(c)).
 6. Test blocked ITC reversal (Sec 17(5)) — motor vehicles (≥13 seater exempt); personal consumption; CSR; employee benefits.

@@ -37,6 +37,7 @@ Verify year-end BRS for all accounts. Test long-outstanding items, stale cheques
 
 ## Workflow
 1. Obtain year-end BRS for all accounts — verify completeness.
+   - If ingesting a bank statement `.pdf` to convert to Excel/BRS: extract all pages (chunking large scanned PDFs via `view_file` `start_line`/`end_line`), then run a Python tie-out checking `prev_balance + credit - debit == running_balance` on every row and page closing balance; re-inspect and correct any page with >₹0.01 drift before building BRS.
 2. Tie BRS opening balance to prior-year closing.
 3. Verify arithmetical accuracy of BRS.
 4. Test outstanding cheques:
@@ -80,6 +81,7 @@ Verify year-end BRS for all accounts. Test long-outstanding items, stale cheques
 ## Considerations
 - Multi-bank operations: reconcile each separately.
 - Internet banking: verify reconciliation logic; reconciliation software.
+- For scanned or digital bank statement PDF-to-Excel extraction: treat Vision OCR on scanned pages as untrusted until arithmetically verified row-by-row in Python (`running_balance[i] == running_balance[i-1] + credit[i] - debit[i]`) and tied to every page closing balance.
 - Bulk cheque issuance (payroll): aged items.
 - Cash credit accounts: daily drawing pattern.
 

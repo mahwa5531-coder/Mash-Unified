@@ -424,6 +424,25 @@ def test_audit_scenario_7_statutory_audit_skills_grounding():
     search_res = audit_skill_tool(action="search_skills", query="depreciation")
     assert len(search_res.get("results", [])) > 0
 
+    # 5. Updated Taxation & Bank PDF Skills (Form 26, Sec 43B(h), GSTR-2B, Bank PDF tie-out)
+    assert "73" in guide_res["content"]
+
+    f26_res = audit_skill_tool(action="get_skill", skill_name="form-26-tax-audit")
+    assert f26_res.get("content")
+    assert "sec 63" in f26_res["content"].lower() and "rule 47" in f26_res["content"].lower()
+
+    it_res = audit_skill_tool(action="get_skill", skill_name="income-tax-testing")
+    assert "43b(h)" in it_res["content"].lower() and "form-26-tax-audit" in it_res["content"].lower()
+
+    gst_res = audit_skill_tool(action="get_skill", skill_name="gst-testing")
+    assert "4-pass matching cascade" in gst_res["content"].lower() and "16(2)(aa)" in gst_res["content"].lower()
+
+    brs_res = audit_skill_tool(action="get_skill", skill_name="bank-reconciliation-testing")
+    assert "running_balance" in brs_res["content"].lower()
+
+    assert len(audit_skill_tool(action="search_skills", query="43B(h)").get("results", [])) > 0
+    assert len(audit_skill_tool(action="search_skills", query="Form 26").get("results", [])) > 0
+
 
 # ==============================================================================
 # SCENARIO 8: High-Scale General Ledger (10,000 Rows) Anti-Dump Parquet

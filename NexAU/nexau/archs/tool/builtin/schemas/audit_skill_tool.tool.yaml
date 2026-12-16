@@ -16,13 +16,17 @@ description: |
   `list_skills` lists procedures available within a domain.
   `get_guide` provides the overall navigation guide across audit domains.
 
-  Use this tool when the task requires defined audit methodology, testing
-  procedures, applicable criteria, evidence requirements, sampling guidance,
-  decision points, or workpaper expectations.
+  Selective Progressive Disclosure — DO NOT call this tool for simple Q&A,
+  quick math totals, or trivial file formatting. Call `get_skill` directly when
+  executing real audit, tax, GST, BRS, or forensic fieldwork so every statutory
+  criterion and verification check is covered:
+  - Tax audit: `form-26-tax-audit` (TY 2026-27+ / IT Act 2025) or `income-tax-testing` (Form 3CD / Sec 43B(h) MSME)
+  - GST / BRS: `gst-testing` (GSTR-2B reconciliation), `bank-reconciliation-testing` (Bank PDF tie-out & BRS)
+  - Core audit: `companies-act-compliance-testing`, `benford-law-analysis`, `workpaper-documentation`
+  Use `search_skills` or `get_guide` only if the right slug is unknown.
 
-  The retrieved workflow is a professional methodology reference. The agent
-  must apply it to the actual engagement, evidence, data, and scope rather than
-  assuming every step is applicable in every case.
+  Apply the retrieved methodology and its `## Validation` checklist to the
+  actual engagement evidence and scope — do not force inapplicable steps.
 
 input_schema:
   type: object

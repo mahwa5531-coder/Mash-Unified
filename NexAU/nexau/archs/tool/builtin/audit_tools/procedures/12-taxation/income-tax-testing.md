@@ -10,7 +10,7 @@ Verify income tax expense, current tax, advance tax, TDS, Sec 40/43B adjustments
 
 ## Audit Objective
 - Assertions: Completeness, accuracy, valuation, presentation, classification.
-- Framework: Income Tax Act 1961; Ind AS 12; ICDS; Sec 44AB tax audit; CARO 2020.
+- Framework: Income Tax Act 1961 (through AY 2026-27) & Income-tax Act 2025 (TY 2026-27+); Ind AS 12; ICDS; Sec 44AB / Sec 63 tax audit; CARO 2020.
 
 ## Workflow Dependencies
 - REQUIRES: Trial Balance Validation, Deferred Tax Testing, Journal Entry Testing.
@@ -30,6 +30,7 @@ Verify income tax expense, current tax, advance tax, TDS, Sec 40/43B adjustments
 - Sec 115JB: MAT @ 15% (plus surcharge/cess) on book profit; MAT credit for 15 assessment years.
 - Sec 40(a)(ia): Disallowance if TDS not deducted/delayed on interest/contractual/commission paid to resident.
 - Sec 43B: Deduction only on actual payment — PF/ESI/bonus/gratuity/leave encashment/taxes/interest to banks.
+- Sec 43B(h) (Micro & Small Enterprises): Payments beyond MSMED Act Sec 15 (15 days default; max 45 days ONLY with written agreement) are disallowed in accrual year and allowed only in year of actual payment (unlike general Sec 43B, ITR filing date grace does NOT save Sec 43B(h)). Applies ONLY to Micro/Small enterprises with Udyam manufacturing/service NIC codes — EXCLUDES Medium enterprises and pure retail/wholesale traders (MSME OM 02-Jul-2021). Cross-check MSMED Sec 16/23 compound interest disallowance (Form 3CD Clause 22).
 - Sec 194 series: TDS on salary (192), contractor (194C), professional (194J), interest (194A), rent (194I), commission (194H).
 - ICDS: Mandatory for tax computation from FY 2016-17; differs from Ind AS (e.g., ICDS II on inventories).
 - Ind AS 12: Current tax = expected payable on taxable income; deferred tax on temporary differences.
@@ -40,6 +41,7 @@ Verify income tax expense, current tax, advance tax, TDS, Sec 40/43B adjustments
    - Sec 40(a)(ia): TDS not deducted on payments to resident — add back 30%.
    - Sec 40(a)(iib): Excess remuneration to partners — add back.
    - Sec 43B: PF/ESI/bonus/gratuity/taxes/interest — allow only if paid by ITR due date.
+   - Sec 43B(h) MSME payable check: filter AP aging / vendor ledger against valid Udyam Micro/Small registration (verify manufacturing/service NIC code, exclude Medium & pure traders); flag invoices unpaid beyond 15 days (or written-agreement cap up to 45 days) as on 31 March; verify Clause 22 add-back & Sec 23 interest disallowance.
    - Depreciation per Sec 32 (rates; WDV method; additional depreciation).
    - Sec 35D/35AD: Preliminary/capital expenditure amortisation.
 3. Test current tax provision — re-compute tax @ applicable rate (25.17% domestic ≤₹400 cr; 30% otherwise; surcharge + cess).
@@ -47,7 +49,7 @@ Verify income tax expense, current tax, advance tax, TDS, Sec 40/43B adjustments
 4. Test MAT (Sec 115JB) — re-compute book profit = P&L ± prescribed adjustments; IF MAT > current tax → MAT credit (Ind AS 12 DTA); utilise within 15 AYs.
 5. Test advance tax — verify quarterly installments (15%/45%/75%/100% by June/Sep/Dec/March); IF shortfall → Sec 234C interest provision.
 6. Test TDS compliance — verify deduction per Sec 194 series; deposit by due date; quarterly return (24Q/26Q/27Q/27EQ); IF not deducted → Sec 40(a)(ia) / Sec 201 default.
-7. Test Form 3CD (Sec 44AB) — verify applicability (turnover >₹1 cr / >₹10 cr if digital; professional receipts >₹50 lakh); re-perform key clauses (depreciation 18, Sec 43B 26, TDS 34, RPT 36).
+7. Test Form 3CD / Form 26 applicability — through FY 2025-26 / AY 2026-27 apply Form 3CA/3CB/3CD (Sec 44AB: turnover >₹1 cr / >₹10 cr if digital; professional receipts >₹50 lakh; re-perform depreciation 18, Clause 22 MSME, Sec 43B 26, TDS 34, RPT 36). For Tax Year 2026-27+ under Income-tax Act 2025 (Sec 63), load `form-26-tax-audit` skill instead.
 8. Test assessment orders and appeals — obtain latest orders; verify demands paid/disputed; IF disputed → contingent liability (Ind AS 37); IF appeal pending → assess probability; provision for probable loss.
 9. Test prior-period tax — IF prior-period adjustment → verify computation; recognise in P&L (prior period item per Ind AS 8).
 10. Test tax on unrealised gains — IF revaluation gain taxed on realisation → no DTL on unrealised gain; verify.
@@ -106,7 +108,7 @@ Verify income tax expense, current tax, advance tax, TDS, Sec 40/43B adjustments
 - Ignoring ICDS impact.
 
 ## Validation
-- [ ] Tax computation reconciled to P&L; Sec 40(a)(ia) and Sec 43B adjustments tested.
+- [ ] Tax computation reconciled to P&L; Sec 40(a)(ia), Sec 43B, and Sec 43B(h) MSME (15/45-day + Udyam NIC) adjustments tested.
 - [ ] Depreciation per Sec 32 tested; current tax re-computed at applicable rate.
 - [ ] MAT (Sec 115JB) tested; MAT credit DTA tested (Ind AS 12).
 - [ ] Advance tax installments tested; TDS compliance tested (Sec 194 series).

@@ -1,6 +1,6 @@
 # Indian Statutory Audit Skills — Agent-Optimized Library (v3)
 
-A library of **72 audit workflow skills** designed for an autonomous LLM agent (Nexau). Skills cover everything between PBC document collection and audit report signing under Indian statutory audit (Companies Act 2013, SAs, Ind AS).
+A library of **73 audit workflow skills** designed for an autonomous LLM agent (Nexau). Skills cover everything between PBC document collection and audit report signing under Indian statutory audit (Companies Act 2013, SAs, Ind AS).
 
 ## Design Philosophy
 
@@ -63,14 +63,14 @@ Mathematical techniques (category 17) add a **Mathematical Foundation** section 
 | 09 | Equity | 2 | Sec 39–68, reserves |
 | 10 | Journal Entries | 1 | SA 240 management override |
 | 11 | Payroll & HR | 2 | Ind AS 19, 102, PF/ESI/TDS |
-| 12 | Taxation | 3 | IT Act, GST, Ind AS 12 |
+| 12 | Taxation | 4 | IT Act 1961 & 2025 (Form 26), GST, Ind AS 12 |
 | 13 | Provisions & Estimates | 2 | Ind AS 37, SA 540 |
 | 14 | Compliance & Related Parties | 3 | SA 250, 550, CARO 2020 |
 | 15 | Special Areas | 7 | SA 402, 505, 540, 550, 560, 570, 600 |
 | 16 | Completion & Reporting | 5 | SA 220, 230, 450, 580, 700/705/706/710/720 |
 | 17 | Mathematical & Statistical Techniques | 16 | SA 530, 520, 240, 540, 620 — with formulas |
 
-**Total: 72 skills**
+**Total: 73 skills**
 
 ## DAG — Workflow Dependencies (High Level)
 
