@@ -71,6 +71,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('mash-update-ready', handler);
     return () => ipcRenderer.removeListener('mash-update-ready', handler);
   },
+  onPlanRefresh: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = () => callback();
+    ipcRenderer.on('mash-plan-refresh', handler);
+    return () => ipcRenderer.removeListener('mash-plan-refresh', handler);
+  },
 });
 
 // Expose desktop environment configuration to client transport

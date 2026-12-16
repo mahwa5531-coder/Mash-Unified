@@ -392,14 +392,17 @@ export default function Home() {
     const onPricingOpened = () => {
       pendingPlanSync = true;
     };
-    const onWindowFocus = () => {
-      if (!pendingPlanSync) return;
-      pendingPlanSync = false;
+    const triggerLivePlanSync = () => {
       void syncAuthUsage().then((user) => {
         if (user && (user.authenticated || user.offline)) {
           setAuthUser(user);
         }
       });
+    };
+    const onWindowFocus = () => {
+      if (!pendingPlanSync) return;
+      pendingPlanSync = false;
+      triggerLivePlanSync();
     };
     const onAuthUpdated = (e: Event) => {
       const detail = (e as CustomEvent<AuthUser>).detail;
@@ -407,10 +410,15 @@ export default function Home() {
         setAuthUser(detail);
       }
     };
+    const unlistenPlanRefresh = (window as any).electronAPI?.onPlanRefresh?.(() => {
+      pendingPlanSync = false;
+      triggerLivePlanSync();
+    });
     window.addEventListener('mash:pricing_opened', onPricingOpened);
     window.addEventListener('mash:auth_updated', onAuthUpdated);
     window.addEventListener('focus', onWindowFocus);
     return () => {
+      unlistenPlanRefresh?.();
       window.removeEventListener('mash:pricing_opened', onPricingOpened);
       window.removeEventListener('mash:auth_updated', onAuthUpdated);
       window.removeEventListener('focus', onWindowFocus);

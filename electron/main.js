@@ -97,6 +97,16 @@ async function openOrFocusMainWindow() {
   return win;
 }
 
+function handleIncomingDeepLink(rawUrl) {
+  if (!rawUrl || !rawUrl.startsWith('ledgervouch://')) return;
+  if (rawUrl.startsWith('ledgervouch://payment/')) {
+    // Zero-trust wake-up signal: never trust plan query params; renderer re-fetches /api/auth/me?fresh=true
+    sendToMainWindow('mash-plan-refresh', {});
+    return;
+  }
+  forwardDeepLinkToConnector(rawUrl);
+}
+
 app.on('second-instance', (_event, commandLine) => {
   void openOrFocusMainWindow().catch((err) => {
     log.error('[Window] Failed to focus or recreate main window:', err?.message || err);
@@ -105,7 +115,7 @@ app.on('second-instance', (_event, commandLine) => {
   // Windows passes custom protocol URL in commandLine arguments
   const deepLink = commandLine.find((arg) => arg.startsWith('ledgervouch://'));
   if (deepLink) {
-    forwardDeepLinkToConnector(deepLink);
+    handleIncomingDeepLink(deepLink);
   }
 });
 
@@ -191,7 +201,7 @@ app.whenReady().then(async () => {
     const coldDeepLink = process.argv.find((arg) => arg.startsWith('ledgervouch://'));
     if (coldDeepLink) {
       supervisorPromise.then((launched) => {
-        if (launched) forwardDeepLinkToConnector(coldDeepLink);
+        if (launched) handleIncomingDeepLink(coldDeepLink);
       });
     }
 
