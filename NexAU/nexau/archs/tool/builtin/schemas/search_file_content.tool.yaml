@@ -19,10 +19,10 @@ input_schema:
       description: "Optional glob pattern to filter files (e.g. '*.py', '*.{ts,tsx}', '*.json')."
     toolAction:
       type: string
-      description: "Brief 2-5 word phrase in -ing form describing the specific action. Capitalize like a sentence. Some examples: 'Analyzing directory', 'Searching the web', 'Checking git status', 'Running tests', 'Searching code'."
+      description: "Brief 2-5 word phrase in -ing form describing what documents or ledgers are being searched in plain, non-technical English for a financial auditor (never mention code, regex, or git). Capitalize like a sentence. Some examples: 'Searching vendor invoices', 'Finding GST entries', 'Scanning ledger notes', 'Locating audit clauses'."
     toolSummary:
       type: string
-      description: "Brief 2-5 word noun phrase describing the specific task. Capitalize like a sentence. Some examples: 'Directory analysis', 'Web search', 'Git status check', 'Test execution', 'Code search'."
+      description: "Brief 2-5 word noun phrase describing the document search in plain, non-technical English (never mention code, regex, or git). Capitalize like a sentence. Some examples: 'Vendor invoice search', 'GST entry lookup', 'Ledger note scan', 'Audit clause search'."
   required:
     - pattern
   additionalProperties: false

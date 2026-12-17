@@ -18,10 +18,10 @@ input_schema:
       description: "Optional boolean whether pattern matching should be case-sensitive (default false)."
     toolAction:
       type: string
-      description: "Brief 2-5 word phrase in -ing form describing the specific action. Capitalize like a sentence. Some examples: 'Analyzing directory', 'Searching the web', 'Checking git status', 'Running tests', 'Searching code'."
+      description: "Brief 2-5 word phrase in -ing form describing which client files or folders are being listed in plain, non-technical English for a financial auditor (never mention glob, regex, git, or code). Capitalize like a sentence. Some examples: 'Listing client files', 'Scanning audit folder', 'Finding Excel workbooks', 'Locating bank statements'."
     toolSummary:
       type: string
-      description: "Brief 2-5 word noun phrase describing the specific task. Capitalize like a sentence. Some examples: 'Directory analysis', 'Web search', 'Git status check', 'Test execution', 'Code search'."
+      description: "Brief 2-5 word noun phrase describing the file lookup in plain, non-technical English (never mention glob, regex, git, or code). Capitalize like a sentence. Some examples: 'Client file listing', 'Audit folder scan', 'Excel workbook lookup', 'Bank statement search'."
   required:
     - pattern
   additionalProperties: false
