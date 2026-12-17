@@ -204,14 +204,14 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await composer.fill('Audit the database connection pool');
     await expect(composer).toHaveText('Audit the database connection pool');
 
-    // Verify Permission Mode Selector button is visible (Default mode)
-    const permissionBtn = page.getByRole('button', { name: /default/i });
+    // Verify Permission Mode Selector button is visible (Standard Audit mode)
+    const permissionBtn = page.getByRole('button', { name: /standard audit/i });
     await expect(permissionBtn).toBeVisible();
 
     // Click permission selector to open menu
     await permissionBtn.click();
-    await expect(page.getByText('Request Review')).toBeVisible();
-    await expect(page.getByText('Turbo')).toBeVisible();
+    await expect(page.getByText('Partner Review')).toBeVisible();
+    await expect(page.getByText('Autonomous')).toBeVisible();
 
     // Verify real production attachment constants
     expect(MAX_CHAT_ATTACHMENTS).toBe(5);
@@ -275,9 +275,10 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await composer.fill('Check git status');
     await page.keyboard.press('Enter');
 
-    // Verify ApprovalCard renders with Allow Once and Deny buttons
+    // Verify ApprovalCard renders with Allow Once and Deny buttons, and Details toggle reveals command
     const allowButton = page.getByRole('button', { name: /allow once/i }).first();
     await expect(allowButton).toBeVisible({ timeout: 10000 });
+    await page.getByRole('button', { name: /details/i }).first().click();
     await expect(page.getByText('git status --porcelain')).toBeVisible();
   });
 

@@ -16,20 +16,20 @@ interface PermissionModeOption {
 const PERMISSION_OPTIONS: PermissionModeOption[] = [
   {
     id: 'review',
-    title: 'Request Review',
-    subtitle: 'Every command requires approval.',
+    title: 'Partner Review',
+    subtitle: 'Confirm every step before the agent proceeds.',
     icon: Shield,
   },
   {
     id: 'default',
-    title: 'Default',
-    subtitle: 'Ask before sensitive operations.',
+    title: 'Standard Audit',
+    subtitle: 'Reads files automatically; asks before changes.',
     icon: ShieldCheck,
   },
   {
     id: 'turbo',
-    title: 'Turbo',
-    subtitle: 'Run all commands without restrictions.',
+    title: 'Autonomous',
+    subtitle: 'Completes the full engagement without pausing.',
     icon: ShieldAlert,
   },
 ];

@@ -514,7 +514,8 @@ test('Render Component: ApprovalCard renders interactive decisions and receipt s
   assert(pendingMarkup.includes('Allow once'), 'Must show Allow once button');
   assert(pendingMarkup.includes('Always allow'), 'Must show Always allow button');
   assert(pendingMarkup.includes('Deny'), 'Must show Deny button');
-  assert(pendingMarkup.includes('pip install duckdb'), 'Must show exact command');
+  assert(pendingMarkup.includes('Details'), 'Must show Details toggle for technical command');
+  assert(!pendingMarkup.includes('pip install duckdb'), 'Raw command must stay collapsed behind Details by default');
 
   // Completed receipt state
   const completedMarkup = renderToStaticMarkup(

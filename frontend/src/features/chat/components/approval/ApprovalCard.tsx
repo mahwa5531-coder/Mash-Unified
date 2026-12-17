@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Terminal, FileEdit, Globe, Loader2, CheckCircle2, XCircle } from 'lucide-react';
+import { Terminal, FileEdit, Globe, Loader2, CheckCircle2, XCircle, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export interface ApprovalCardProps {
@@ -64,6 +64,7 @@ export function ApprovalCard({
   className,
 }: ApprovalCardProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [localDecision, setLocalDecision] = useState<'allow' | 'allow_once' | 'deny' | null>(decision);
 
   useEffect(() => {
@@ -142,33 +143,47 @@ export function ApprovalCard({
         </div>
       </div>
 
-      {/* Monospace Command / Path Box */}
-      {resolvedCommand ? (
-        <div className="bg-zinc-100 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800/60 text-zinc-800 dark:text-zinc-200 rounded-xl px-3.5 py-2.5 font-mono text-xs select-all overflow-x-auto leading-relaxed">
-          {resolvedCommand}
-        </div>
-      ) : resolvedPath ? (
-        <div className="bg-zinc-100 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800/60 text-zinc-800 dark:text-zinc-200 rounded-xl px-3.5 py-2.5 font-mono text-xs select-all overflow-x-auto leading-relaxed">
-          {resolvedPath}
-        </div>
-      ) : Object.keys(args).length > 0 ? (
-        <dl className="bg-zinc-100 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800/60 rounded-xl px-3.5 py-2 flex flex-col gap-1 text-xs">
-          {Object.entries(args)
-            .filter(([k]) => !['toolSummary', 'toolAction'].includes(k))
-            .slice(0, 3)
-            .map(([k, v]) => (
-              <div key={k} className="grid grid-cols-[1fr_2fr] gap-2">
-                <dt className="font-mono text-zinc-500 truncate">{k}</dt>
-                <dd className="text-zinc-700 dark:text-zinc-300 font-mono text-[11px] truncate">
-                  {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                </dd>
-              </div>
-            ))}
-        </dl>
-      ) : null}
+      {/* Collapsible Technical Details (Command / Path / Params) */}
+      {showDetails && (
+        resolvedCommand ? (
+          <div className="bg-zinc-100 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800/60 text-zinc-800 dark:text-zinc-200 rounded-xl px-3.5 py-2.5 font-mono text-xs select-all overflow-x-auto leading-relaxed">
+            {resolvedCommand}
+          </div>
+        ) : resolvedPath ? (
+          <div className="bg-zinc-100 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800/60 text-zinc-800 dark:text-zinc-200 rounded-xl px-3.5 py-2.5 font-mono text-xs select-all overflow-x-auto leading-relaxed">
+            {resolvedPath}
+          </div>
+        ) : Object.keys(args).length > 0 ? (
+          <dl className="bg-zinc-100 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800/60 rounded-xl px-3.5 py-2 flex flex-col gap-1 text-xs">
+            {Object.entries(args)
+              .filter(([k]) => !['toolSummary', 'toolAction'].includes(k))
+              .slice(0, 3)
+              .map(([k, v]) => (
+                <div key={k} className="grid grid-cols-[1fr_2fr] gap-2">
+                  <dt className="font-mono text-zinc-500 truncate">{k}</dt>
+                  <dd className="text-zinc-700 dark:text-zinc-300 font-mono text-[11px] truncate">
+                    {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                  </dd>
+                </div>
+              ))}
+          </dl>
+        ) : null
+      )}
 
-      {/* Footer: Interactive Decisions vs Terminal Receipts */}
-      <div className="flex min-h-8 flex-wrap items-center justify-end gap-2 pt-0.5">
+      {/* Footer: Details toggle + Interactive Decisions vs Terminal Receipts */}
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 pt-0.5">
+        {(resolvedCommand || resolvedPath || Object.keys(args).length > 0) ? (
+          <button
+            type="button"
+            onClick={() => setShowDetails((v) => !v)}
+            className="inline-flex items-center gap-1 text-[11.5px] text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer px-1 py-0.5 rounded"
+          >
+            <span>Details</span>
+            <ChevronDown size={12} className={cn("transition-transform duration-150", showDetails && "rotate-180")} />
+          </button>
+        ) : <span />}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
         {activeStatus === 'pending' ? (
           <>
             <button
@@ -215,6 +230,7 @@ export function ApprovalCard({
             <span>Cancelled by user</span>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
