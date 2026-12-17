@@ -27,8 +27,8 @@ export function getToolHeaderInfo(toolName: string, command?: string, _args?: Re
       icon: Terminal,
       iconColor: 'text-amber-400 bg-amber-500/10 border-amber-500/20',
       badgeBorder: 'border-zinc-800',
-      defaultSummary: 'Run shell command',
-      defaultAction: 'The agent wants to execute a terminal command',
+      defaultSummary: 'Workspace calculation',
+      defaultAction: 'The agent wants to run a workspace calculation',
     };
   }
 

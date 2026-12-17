@@ -20,7 +20,7 @@ console.log('[Section 1] Verifying ApprovalCard Source Invariants...');
   const cardCode = fs.readFileSync(cardPath, 'utf-8');
 
   // Must map default categories cleanly
-  assert.ok(cardCode.includes("defaultSummary: 'Run shell command'"));
+  assert.ok(cardCode.includes("defaultSummary: 'Workspace calculation'"));
   assert.ok(cardCode.includes("defaultSummary: 'External web request'"));
   assert.ok(cardCode.includes("defaultSummary: 'File modification'"));
 
