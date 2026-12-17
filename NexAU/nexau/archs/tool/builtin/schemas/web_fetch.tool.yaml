@@ -27,10 +27,10 @@ input_schema:
       description: "Whether to convert HTML to clean markdown (default: true)."
     toolAction:
       type: string
-      description: "Brief 2-5 word phrase in -ing form describing the specific action."
+      description: "Brief 2-5 word phrase in -ing form describing what external source or portal page is being read in plain, non-technical English for a financial auditor. Capitalize like a sentence. Some examples: 'Reading tax circular', 'Checking portal notice', 'Fetching statutory update', 'Reviewing MCA filing'."
     toolSummary:
       type: string
-      description: "Brief 2-5 word noun phrase describing the specific task."
+      description: "Brief 2-5 word noun phrase describing the external source being read in plain, non-technical English. Capitalize like a sentence. Some examples: 'Tax circular lookup', 'Portal notice check', 'Statutory update fetch', 'MCA filing review'."
   anyOf:
     - required:
         - url

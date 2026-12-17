@@ -27,10 +27,10 @@ input_schema:
       description: "Optional brief description of what this command accomplishes."
     toolAction:
       type: string
-      description: "Brief 2-5 word phrase in -ing form describing the specific action. Capitalize like a sentence. Some examples: 'Analyzing directory', 'Searching the web', 'Checking git status', 'Running tests', 'Searching code'."
+      description: "Brief 2-5 word phrase in -ing form describing what this calculation or check does in plain, non-technical English for a financial auditor (never mention shell, python, git, scripts, or code). Capitalize like a sentence. Some examples: 'Reconciling bank statements', 'Calculating GST mismatches', 'Checking ledger balances', 'Converting PDF statements'."
     toolSummary:
       type: string
-      description: "Brief 2-5 word noun phrase describing the specific task. Capitalize like a sentence. Some examples: 'Directory analysis', 'Web search', 'Git status check', 'Test execution', 'Code search'."
+      description: "Brief 2-5 word noun phrase describing the specific audit or workspace task in plain, non-technical English (never mention shell, python, git, scripts, or code). Capitalize like a sentence. Some examples: 'Bank statement reconciliation', 'GST mismatch calculation', 'Ledger balance check', 'PDF statement conversion'."
   required:
     - command
   additionalProperties: true

@@ -28,10 +28,10 @@ input_schema:
       description: "Brief, user-facing explanation of what this change did."
     toolAction:
       type: string
-      description: "Brief 2-5 word phrase in -ing form describing the specific action. Capitalize like a sentence. Some examples: 'Analyzing directory', 'Searching the web', 'Checking git status', 'Running tests', 'Searching code'."
+      description: "Brief 2-5 word phrase in -ing form describing what document or working paper is being created in plain, non-technical English for a financial auditor (never mention code, scripts, or technical jargon). Capitalize like a sentence. Some examples: 'Drafting audit memo', 'Saving reconciliation sheet', 'Exporting ledger summary', 'Creating working paper'."
     toolSummary:
       type: string
-      description: "Brief 2-5 word noun phrase describing the specific task. Capitalize like a sentence. Some examples: 'Directory analysis', 'Web search', 'Git status check', 'Test execution', 'Code search'."
+      description: "Brief 2-5 word noun phrase describing the document or working paper being created in plain, non-technical English (never mention code, scripts, or technical jargon). Capitalize like a sentence. Some examples: 'Audit memo draft', 'Reconciliation sheet export', 'Ledger summary file', 'Working paper creation'."
   required:
     - file_path
     - content

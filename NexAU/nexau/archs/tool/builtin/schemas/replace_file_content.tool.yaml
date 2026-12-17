@@ -40,10 +40,10 @@ input_schema:
       description: "Optional brief explanation of what this change did."
     toolAction:
       type: string
-      description: "Brief 2-5 word summary of what this tool is doing. Capitalize like a sentence."
+      description: "Brief 2-5 word phrase in -ing form describing what document or schedule is being updated in plain, non-technical English for a financial auditor (never mention code, regex, or technical jargon). Capitalize like a sentence. Some examples: 'Updating audit memo', 'Correcting ledger schedule', 'Refining working paper', 'Revising compliance note'."
     toolSummary:
       type: string
-      description: "Brief 2-5 word noun phrase describing what this tool call is about. Capitalize like a sentence."
+      description: "Brief 2-5 word noun phrase describing the update being made in plain, non-technical English (never mention code, regex, or technical jargon). Capitalize like a sentence. Some examples: 'Audit memo update', 'Ledger schedule correction', 'Working paper revision', 'Compliance note edit'."
   required:
     - file_path
     - old_string
