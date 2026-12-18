@@ -185,7 +185,7 @@ export function useAgentMarkdownComponents({
       }
 
       return (
-        <code {...props} className="bg-zinc-100 dark:bg-white/[0.06] text-zinc-800 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/[0.08] px-1.5 py-0.5 mx-0.5 rounded-[4px] font-mono text-[11.5px] font-medium break-all select-text align-baseline">
+        <code {...props} className="bg-zinc-200/70 dark:bg-[#27272a]/90 text-zinc-800 dark:text-zinc-200 border border-transparent px-1.5 py-0.5 mx-0.5 rounded-[6px] font-mono text-[12px] font-medium break-all select-text align-baseline">
           {children}
         </code>
       );
