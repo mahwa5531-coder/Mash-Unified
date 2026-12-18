@@ -16,19 +16,43 @@ export default {
       "X-GitHub-Api-Version": "2022-11-28",
     };
 
-    // 1. Fetch latest release (with resilient fallback across distribution repos)
-    let releaseRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers });
-    if (!releaseRes.ok && GITHUB_REPO !== "mahwa5531-coder/mash-website") {
-      const fallbackRes = await fetch(`https://api.github.com/repos/mahwa5531-coder/mash-website/releases/latest`, { headers });
-      if (fallbackRes.ok) {
-        releaseRes = fallbackRes;
+    // 1. Fetch latest release metadata with 60s Cloudflare edge cache to protect GITHUB_TOKEN rate limits
+    const cache = typeof caches !== "undefined" ? caches.default : null;
+    const releaseCacheKey = new Request(`https://cache.internal/releases/latest/${encodeURIComponent(GITHUB_REPO)}`);
+    let release = null;
+
+    if (cache) {
+      const cachedRelease = await cache.match(releaseCacheKey);
+      if (cachedRelease) {
+        release = await cachedRelease.json();
       }
     }
-    if (!releaseRes.ok) {
-      const errText = await releaseRes.text();
-      return new Response(`Release not found in release repos: ${releaseRes.status} ${errText}`, { status: 404 });
+
+    if (!release) {
+      let releaseRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers });
+      if (!releaseRes.ok && GITHUB_REPO !== "mahwa5531-coder/mash-website") {
+        const fallbackRes = await fetch(`https://api.github.com/repos/mahwa5531-coder/mash-website/releases/latest`, { headers });
+        if (fallbackRes.ok) {
+          releaseRes = fallbackRes;
+        }
+      }
+      if (!releaseRes.ok) {
+        const errText = await releaseRes.text();
+        return new Response(`Release not found in release repos: ${releaseRes.status} ${errText}`, { status: 404 });
+      }
+      release = await releaseRes.json();
+      if (cache) {
+        await cache.put(
+          releaseCacheKey,
+          new Response(JSON.stringify(release), {
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "public, max-age=60",
+            },
+          })
+        );
+      }
     }
-    const release = await releaseRes.json();
 
     // 2. If requesting latest.yml (for auto-updater)
     if (path.endsWith("/latest.yml") || path === "/latest.yml") {

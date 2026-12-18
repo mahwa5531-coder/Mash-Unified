@@ -52,6 +52,7 @@ let isAppQuitting = false;
 let relaunchOnQuit = false;
 let latestUpdateEvent = null;
 let browserFetchServer = null;
+let updatePollInterval = null;
 
 function notifyMainWindow(channel, payload) {
   const win = getMainWindow();
@@ -65,6 +66,10 @@ function beginShutdown() {
   isAppQuitting = true;
   setSupervisorQuitting(true);
   saveWindowStateSync();
+  if (updatePollInterval) {
+    clearInterval(updatePollInterval);
+    updatePollInterval = null;
+  }
   if (browserFetchServer) {
     try { browserFetchServer.close(); } catch (_) {}
     browserFetchServer = null;
@@ -221,6 +226,17 @@ app.whenReady().then(async () => {
         autoUpdater.checkForUpdatesAndNotify().catch((e) =>
           log.info('[AutoUpdater] check skipped:', e?.message)
         );
+        // Re-check every 4 hours so long-running desktop sessions still receive updates
+        const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+        updatePollInterval = setInterval(() => {
+          if (isAppQuitting) return;
+          autoUpdater.checkForUpdatesAndNotify().catch((e) =>
+            log.info('[AutoUpdater] periodic check skipped:', e?.message)
+          );
+        }, UPDATE_CHECK_INTERVAL_MS);
+        if (typeof updatePollInterval.unref === 'function') {
+          updatePollInterval.unref();
+        }
       } catch (e) {
         log.info('[AutoUpdater] init skipped:', e?.message);
       }
