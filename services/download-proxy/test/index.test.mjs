@@ -43,23 +43,11 @@ describe("download-proxy Cloudflare Worker", () => {
     assert.match(await res.text(), /GITHUB_TOKEN/);
   });
 
-  it("falls back to mash-website when primary GITHUB_REPO returns 404", async () => {
+  it("does not fall back to mash-website when primary GITHUB_REPO returns 404", async () => {
     const requestedUrls = [];
     globalThis.fetch = async (url) => {
       requestedUrls.push(String(url));
-      if (String(url).includes("Mash-Unified/releases/latest")) {
-        return new Response("Not Found", { status: 404 });
-      }
-      if (String(url).includes("mash-website/releases/latest")) {
-        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-      }
-      if (String(url).endsWith("/assets/101")) {
-        return new Response(null, {
-          status: 302,
-          headers: { Location: "https://objects.githubusercontent.com/presigned-exe" },
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
+      return new Response("Not Found", { status: 404 });
     };
 
     const res = await worker.fetch(
@@ -67,21 +55,9 @@ describe("download-proxy Cloudflare Worker", () => {
       { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
     );
 
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("Location"), "https://objects.githubusercontent.com/presigned-exe");
-    assert.equal(requestedUrls.length, 3);
-  });
-
-  it("returns 404 when both primary and fallback repos fail", async () => {
-    globalThis.fetch = async () => new Response("Not Found", { status: 404 });
-
-    const res = await worker.fetch(
-      new Request("https://download.ledgervouch.com/"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
-    );
-
     assert.equal(res.status, 404);
-    assert.match(await res.text(), /Release not found/);
+    assert.equal(requestedUrls.length, 1);
+    assert.match(requestedUrls[0], /Mash-Unified\/releases\/latest/);
   });
 
   it("serves latest.yml with YAML content-type, cache, and CORS headers", async () => {
