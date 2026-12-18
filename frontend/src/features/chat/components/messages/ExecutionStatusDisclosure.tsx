@@ -41,7 +41,7 @@ export function ExecutionStatusDisclosure({
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-sans my-1 select-none">
         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-        <span className="animate-silver-shine">Model retrying ({retryAttempt}/{MAX_STREAM_RETRY_ATTEMPTS})...</span>
+        <span className="animate-silver-shine">Model retrying ({retryAttempt}/3)...</span>
       </div>
     );
   }
