@@ -3,6 +3,7 @@
 import React from 'react';
 import { Play } from 'lucide-react';
 import { classifyError } from '@/lib/errorClassification';
+import { MAX_STREAM_RETRY_ATTEMPTS } from '@/services/stream';
 
 export interface ExecutionStatusDisclosureProps {
   status?: string;
@@ -35,12 +36,12 @@ export function ExecutionStatusDisclosure({
     );
   }
 
-  // 2. Network Drop & Reconnection Lifecycle: While retrying (attempts 1 to 3)
-  if (retryAttempt && retryAttempt >= 1 && retryAttempt <= 3) {
+  // 2. Network Drop & Reconnection Lifecycle: While retrying (synced with MAX_STREAM_RETRY_ATTEMPTS)
+  if (retryAttempt && retryAttempt >= 1 && retryAttempt <= MAX_STREAM_RETRY_ATTEMPTS) {
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-sans my-1 select-none">
         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-        <span className="animate-silver-shine">Model retrying ({retryAttempt}/3)...</span>
+        <span className="animate-silver-shine">Model retrying ({retryAttempt}/{MAX_STREAM_RETRY_ATTEMPTS})...</span>
       </div>
     );
   }

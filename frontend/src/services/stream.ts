@@ -82,6 +82,8 @@ export function parseSseChunkBuffer(
   return { processedEvents, ignoredComments };
 }
 
+export const MAX_STREAM_RETRY_ATTEMPTS = 3;
+
 export async function streamQuery(
   sessionId: string,
   userMessage: string,
@@ -155,41 +157,43 @@ export async function streamQuery(
     }
 
     if (initialError || (response && response.status >= 500)) {
-      const MAX_RETRY_ATTEMPTS = 7;
+      const isBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       let succeeded = false;
 
-      for (let attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
-        if (signal?.aborted) return;
-        onRetryAttempt?.(attempt);
-        // Exponential backoff starting at 4s: 4s, 8s, 16s, 32s, 64s, 128s, 256s
-        const backoff = 4000 * Math.pow(2, attempt - 1);
-        await new Promise((r) => setTimeout(r, backoff));
-        if (signal?.aborted) return;
-
-        try {
-          response = await fetch(`${BASE_URL}/stream`, {
-            method: "POST",
-            headers,
-            signal,
-            body: JSON.stringify({
-              session_id: sessionId,
-              messages: userMessage,
-              context: context || {},
-              client_request_id: clientRequestId,
-            }),
-          });
-          if (response.ok) {
-            succeeded = true;
-            onRetryAttempt?.(0);
-            break;
-          }
-          if (response.status < 500) {
-            onRetryAttempt?.(0);
-            break;
-          }
-        } catch (retryErr: any) {
+      if (!isBrowserOffline) {
+        for (let attempt = 1; attempt <= MAX_STREAM_RETRY_ATTEMPTS; attempt++) {
           if (signal?.aborted) return;
-          initialError = retryErr;
+          onRetryAttempt?.(attempt);
+          // Exponential backoff starting at 2s: 2s, 4s, 8s (14s total)
+          const backoff = 2000 * Math.pow(2, attempt - 1);
+          await new Promise((r) => setTimeout(r, backoff));
+          if (signal?.aborted) return;
+
+          try {
+            response = await fetch(`${BASE_URL}/stream`, {
+              method: "POST",
+              headers,
+              signal,
+              body: JSON.stringify({
+                session_id: sessionId,
+                messages: userMessage,
+                context: context || {},
+                client_request_id: clientRequestId,
+              }),
+            });
+            if (response.ok) {
+              succeeded = true;
+              onRetryAttempt?.(0);
+              break;
+            }
+            if (response.status < 500) {
+              onRetryAttempt?.(0);
+              break;
+            }
+          } catch (retryErr: any) {
+            if (signal?.aborted) return;
+            initialError = retryErr;
+          }
         }
       }
 
