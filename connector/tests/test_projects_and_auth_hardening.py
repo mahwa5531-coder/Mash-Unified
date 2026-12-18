@@ -822,3 +822,43 @@ async def test_runtime_limits_sync_vault_cold_boot_and_setup_model(monkeypatch, 
     cv.clear_vault()
 
 
+@pytest.mark.asyncio
+async def test_refresh_access_token_retries_connect_timeout():
+    """Transient ConnectTimeout during token refresh retries and recovers cleanly."""
+    import contextlib
+    import httpx
+    from app.client import MAShClient
+
+    client = MAShClient(base_url="https://api.ledgervouch.com")
+    assert client.timeout.connect == 10.0
+
+    attempts = 0
+
+    class _FakeResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"access_token": "jwt_recovered", "refresh_token": "rt_2"}
+
+    class _FakeHttpClient:
+        async def post(self, *args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise httpx.ConnectTimeout("")
+            return _FakeResp()
+
+    @contextlib.asynccontextmanager
+    async def _fake_client(timeout=None):
+        yield _FakeHttpClient()
+
+    client._client = _fake_client  # type: ignore[method-assign]
+    data = await client.refresh_access_token("rt_1")
+    assert attempts == 2
+    assert data["access_token"] == "jwt_recovered"
+
+
+

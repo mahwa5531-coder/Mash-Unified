@@ -71,7 +71,7 @@ class MAShClient:
 
     def __init__(self, base_url: str | None = None, timeout: float = 30.0):
         self.base_url = _validate_cloud_gateway_url(base_url) if base_url else resolve_cloud_gateway_url()
-        self.timeout = httpx.Timeout(connect=5.0, read=timeout, write=10.0, pool=10.0)
+        self.timeout = httpx.Timeout(connect=10.0, read=timeout, write=10.0, pool=10.0)
 
     @contextlib.asynccontextmanager
     async def _client(self, timeout: httpx.Timeout | float | None = None) -> AsyncIterator[httpx.AsyncClient]:
@@ -116,21 +116,30 @@ class MAShClient:
 
     async def refresh_access_token(self, refresh_token: str) -> dict[str, Any]:
         """Rotates expired access token using the 30-day sliding refresh token."""
-        async with self._client() as client:
-            resp = await client.post(
-                f"{self.base_url}/v1/auth/refresh",
-                json={"refresh_token": refresh_token},
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
-            )
-            # Fallback to legacy path if old gateway version
-            if resp.status_code == 404:
-                resp = await client.post(
-                    f"{self.base_url}/api/auth/refresh",
-                    json={"refresh_token": refresh_token},
-                    headers={"Content-Type": "application/json", "Accept": "application/json"},
-                )
-            resp.raise_for_status()
-            return resp.json()
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                async with self._client() as client:
+                    resp = await client.post(
+                        f"{self.base_url}/v1/auth/refresh",
+                        json={"refresh_token": refresh_token},
+                        headers={"Content-Type": "application/json", "Accept": "application/json"},
+                    )
+                    # Fallback to legacy path if old gateway version
+                    if resp.status_code == 404:
+                        resp = await client.post(
+                            f"{self.base_url}/api/auth/refresh",
+                            json={"refresh_token": refresh_token},
+                            headers={"Content-Type": "application/json", "Accept": "application/json"},
+                        )
+                    resp.raise_for_status()
+                    return resp.json()
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+        assert last_exc is not None
+        raise last_exc
 
     async def logout(self, refresh_token: str, access_token: str | None = None) -> bool:
         """Revokes active refresh token on cloud."""
@@ -138,7 +147,7 @@ class MAShClient:
         if access_token:
             headers["Authorization"] = f"Bearer {access_token}"
         try:
-            async with self._client(timeout=5.0) as client:
+            async with self._client(timeout=10.0) as client:
                 resp = await client.post(
                     f"{self.base_url}/v1/auth/logout",
                     json={"refresh_token": refresh_token},
@@ -177,7 +186,7 @@ class MAShClient:
         headers: dict[str, str] = {"Accept": "application/json"}
         if access_token:
             headers["Authorization"] = f"Bearer {access_token}"
-        async with self._client(timeout=5.0) as client:
+        async with self._client(timeout=10.0) as client:
             resp = await client.get(f"{self.base_url}/v1/config", headers=headers)
             resp.raise_for_status()
             return resp.json()

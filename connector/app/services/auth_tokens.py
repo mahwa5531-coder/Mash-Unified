@@ -191,7 +191,7 @@ async def ensure_valid_token(force_refresh: bool = False) -> str | None:
                     logger.info("Successfully rotated access token via refresh token.")
                     return new_access
             except Exception as exc:
-                logger.warning("Cloud gateway token refresh failed: %s", exc)
+                logger.warning("Cloud gateway token refresh failed (%s): %s", type(exc).__name__, exc)
                 if _is_definitive_refresh_rejection(exc):
                     _clear_active_refresh_token(vault)
                     return None
