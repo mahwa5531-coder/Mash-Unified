@@ -9,4 +9,4 @@ routes = [
 ]
 
 [vars]
-GITHUB_REPO = "mahwa5531-coder/Mash-Unified"
+GITHUB_REPO = "mahwa5531-coder/ledgervouch-releases"
