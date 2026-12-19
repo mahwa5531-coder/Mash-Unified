@@ -175,6 +175,8 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version=str(connector_dir / 'version_info.txt'),
+    icon=str(root_dir / 'build' / 'icon.ico'),
 )
 
 py_exe = EXE(
