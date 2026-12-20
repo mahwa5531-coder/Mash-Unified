@@ -218,7 +218,7 @@ export function useChatStream({
       const s = sessionStore.get(curSid);
       if (s) {
         setIsStreaming(s.isStreaming);
-        steering.setQueuedMessages(s.queuedMessages || []);
+        steering.setQueuedMessages([...(s.queuedMessages || [])]);
       }
     });
   }, [steering]);

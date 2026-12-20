@@ -34,7 +34,7 @@ export function useChatSteering({
     // Remove from local queue
     s.queuedMessages.splice(index, 1);
     persistSessionQueue(activeSid, s.queuedMessages);
-    if (activeSid === activeSessionIdRef.current) {
+    if (activeSid === (activeSessionIdRef.current || sessionId)) {
       setQueuedMessages([...s.queuedMessages]);
     }
     notifyStoreListeners();
@@ -47,7 +47,7 @@ export function useChatSteering({
           // Restore on failure to prevent silent message loss
           s.queuedMessages.splice(index, 0, msgToInject);
           persistSessionQueue(activeSid, s.queuedMessages);
-          if (activeSid === activeSessionIdRef.current) {
+          if (activeSid === (activeSessionIdRef.current || sessionId)) {
             setQueuedMessages([...s.queuedMessages]);
           }
           notifyStoreListeners();
@@ -72,7 +72,7 @@ export function useChatSteering({
       } catch (_err) {
         s.queuedMessages.splice(index, 0, msgToInject);
         persistSessionQueue(activeSid, s.queuedMessages);
-        if (activeSid === activeSessionIdRef.current) {
+        if (activeSid === (activeSessionIdRef.current || sessionId)) {
           setQueuedMessages([...s.queuedMessages]);
         }
         notifyStoreListeners();
@@ -97,7 +97,7 @@ export function useChatSteering({
       clearSessionQueue(activeSid).catch(() => {});
     }
     persistSessionQueue(activeSid, s.queuedMessages);
-    if (activeSid === activeSessionIdRef.current) {
+    if (activeSid === (activeSessionIdRef.current || sessionId)) {
       setQueuedMessages([...s.queuedMessages]);
     }
     notifyStoreListeners();
