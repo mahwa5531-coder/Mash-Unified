@@ -21,14 +21,17 @@ export const SUPPORTED_SERIES_TYPES = new Set([
   'gauge',
 ]);
 
-// Fixed high-contrast accessible financial palette (replaces arbitrary LLM hex colors)
+// Official Apache ECharts v5 muted, high-readability palette (replaces arbitrary LLM hex colors)
 export const AUDIT_PALETTE = [
-  '#3b82f6', // Primary Blue
-  '#10b981', // Verified Emerald
-  '#f59e0b', // Caution Amber
-  '#ef4444', // Exception Rose
-  '#8b5cf6', // Secondary Violet
-  '#06b6d4', // Accent Cyan
+  '#5470c6', // Slate Blue
+  '#91cc75', // Soft Sage
+  '#fac858', // Warm Gold
+  '#ee6666', // Soft Coral
+  '#73c0de', // Soft Sky
+  '#3ba272', // Calm Teal
+  '#fc8452', // Soft Orange
+  '#9a60b4', // Muted Plum
+  '#ea7ccc', // Soft Rose
 ];
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
