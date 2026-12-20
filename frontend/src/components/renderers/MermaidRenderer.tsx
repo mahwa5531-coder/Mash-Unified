@@ -158,6 +158,12 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
   const [modalZoomPercent, setModalZoomPercent] = useState<number>(100);
 
   const { isNearViewport } = useTurnViewport();
+  // One-way latch: defer initial mount until near viewport, then keep mounted while scrolling
+  // so crossing the viewport boundary never destroys/remounts the SVG and oscillates scroll height.
+  const [viewportActivated, setViewportActivated] = useState<boolean>(isNearViewport);
+  useEffect(() => {
+    if (isNearViewport) setViewportActivated(true);
+  }, [isNearViewport]);
 
   const inlineContainerRef = useRef<HTMLDivElement>(null);
   const inlineMountedRef = useRef<{ destroy: () => void } | null>(null);
@@ -176,8 +182,8 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
       return;
     }
 
-    // Defer diagram rendering until within viewport (unless already loaded)
-    if (!isNearViewport && !isRendered) return;
+    // Defer diagram rendering until first approach to viewport; stay mounted afterwards to stop scroll flicker
+    if (!viewportActivated) return;
 
     let isCancelled = false;
     const trimmed = chart?.trim() || "";
@@ -254,7 +260,7 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
       inlineMountedRef.current?.destroy();
       inlineMountedRef.current = null;
     };
-  }, [chart, isStreaming, isNearViewport, retryKey]);
+  }, [chart, isStreaming, viewportActivated, retryKey]);
 
   // Mount modal lightbox diagram powered by @panzoom/panzoom (infinite canvas, wheel zoom, pinch, 2D fit)
   useEffect(() => {
