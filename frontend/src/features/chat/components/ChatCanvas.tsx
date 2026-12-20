@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, memo, useMemo } from 'react';
-import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, memo } from 'react';
 import ChatComposer from '@/features/chat/components/ChatComposer';
 import { QuotaBanner, InvalidMediaBanner } from '@/primitives';
 import { classifyError } from '@/lib/errorClassification';
@@ -162,12 +161,12 @@ export default function ChatCanvas({
     }
   }, [sessionId]);
 
-  // Virtuoso ref for programmatic scrolling (e.g. scroll-to-bottom button)
-  const virtuosoRef = useRef<VirtuosoHandle>(null);
-  const [firstItemIndex, setFirstItemIndex] = useState(100_000);
+  // Native scroll container refs (matches deepseek-harness ChatView.tsx: no virtualizer oscillation)
   const [hitBottom, setHitBottom] = useState(true);
-  // Synchronous latch prevents Virtuoso/atBottomStateChange from snapping back while streaming after user scrolls up
+  // Synchronous latch prevents auto-follow from snapping back while streaming after user scrolls up
   const userScrolledUpRef = useRef(false);
+  const didInitialScrollRef = useRef(false);
+  const prevScrollHeightRef = useRef<number | null>(null);
 
   const {
     chatMessages,
@@ -211,7 +210,9 @@ export default function ChatCanvas({
   // Reset state when session changes
   useEffect(() => {
     userScrolledUpRef.current = false;
-    setFirstItemIndex(100_000);
+    didInitialScrollRef.current = false;
+    prevScrollHeightRef.current = null;
+    setHitBottom(true);
     setShowQuotaBanner(false);
     setShowInvalidMediaBanner(false);
   }, [sessionId]);
@@ -223,12 +224,13 @@ export default function ChatCanvas({
   const scrollDomToBottom = useCallback(() => {
     userScrolledUpRef.current = false;
     setHitBottom(true);
-    virtuosoRef.current?.scrollToIndex({
-      index: turns.length - 1,
-      align: 'end',
+    const el = chatScrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
       behavior: isStreaming ? 'auto' : 'smooth',
     });
-  }, [turns.length, isStreaming]);
+  }, [isStreaming]);
 
   // Immediate wheel & touch intent detection (inspired by assistant-ui / deepseek-harness tail follow)
   // When the user scrolls upwards, synchronously detach auto-follow so streaming flushes never drag back down.
@@ -258,10 +260,56 @@ export default function ChatCanvas({
 
   const handleLoadEarlier = useCallback(async () => {
     if (isLoadingEarlier || !hasEarlierTurns) return;
+    const el = chatScrollContainerRef.current;
+    const beforeHeight = el ? el.scrollHeight : null;
     await loadEarlierTurns((prependedCount) => {
-      setFirstItemIndex((prev) => prev - prependedCount);
+      if (prependedCount > 0 && beforeHeight !== null) {
+        prevScrollHeightRef.current = beforeHeight;
+      }
     });
   }, [isLoadingEarlier, hasEarlierTurns, loadEarlierTurns]);
+
+  // Preserve reading position after prepending earlier turns (matches DSH finishHistoryPrepend)
+  useLayoutEffect(() => {
+    const el = chatScrollContainerRef.current;
+    if (!el || prevScrollHeightRef.current === null) return;
+    const delta = el.scrollHeight - prevScrollHeightRef.current;
+    prevScrollHeightRef.current = null;
+    if (delta > 0) {
+      el.scrollTop += delta;
+    }
+  }, [turns.length]);
+
+  // Initial scroll to bottom when a session's turns first render
+  useLayoutEffect(() => {
+    const el = chatScrollContainerRef.current;
+    if (!el || turns.length === 0 || didInitialScrollRef.current) return;
+    didInitialScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+  }, [turns.length, sessionId]);
+
+  // Follow streaming tail only when user has not scrolled up
+  useLayoutEffect(() => {
+    const el = chatScrollContainerRef.current;
+    if (!el || turns.length === 0 || !isStreaming) return;
+    if (!userScrolledUpRef.current && hitBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [turns, isStreaming, hitBottom]);
+
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= 15;
+    if (!atBottom) {
+      setHitBottom(false);
+    } else if (!userScrolledUpRef.current) {
+      setHitBottom(true);
+    }
+    if (!isStreaming && el.scrollTop <= 80 && hasEarlierTurns && !isLoadingEarlier) {
+      void handleLoadEarlier();
+    }
+  }, [isStreaming, hasEarlierTurns, isLoadingEarlier, handleLoadEarlier]);
 
   const lastTurn = turns[turns.length - 1];
   const lastAiMsg = lastTurn?.aiMsgs[lastTurn.aiMsgs.length - 1];
@@ -305,49 +353,7 @@ export default function ChatCanvas({
     }
   };
 
-  // Hoisted components with stable identity prevent Virtuoso from unmounting & remounting the Header/Footer on every streaming token flush
-  const virtuosoComponents = useMemo(() => ({
-    Header: function VirtuosoHeader() {
-      return (
-        <div className="max-w-3xl mx-auto w-full pt-2 px-4 sm:px-6">
-          <ChatHistoryLoadState
-            sessionId={sessionId}
-            isHistoryLoaded={isHistoryLoaded}
-            historyLoadError={historyLoadError}
-            retryLoadHistory={retryLoadHistory}
-          />
-          {hasEarlierTurns && (
-            <div className="flex justify-center -mt-1 -mb-1 pb-1.5 min-h-[24px]">
-              {earlierLoadError ? (
-                <button
-                  type="button"
-                  onClick={handleLoadEarlier}
-                  className="text-xs text-rose-500 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-300 underline font-medium cursor-pointer py-1 px-2 rounded bg-rose-500/10 hover:bg-rose-500/20 transition-colors"
-                >
-                  Failed to load earlier turns. Click to retry.
-                </button>
-              ) : isLoadingEarlier ? (
-                <div className="flex items-center gap-2 text-xs text-zinc-400">
-                  <span className="lv-comet-spinner w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
-                  <span>Loading earlier turns...</span>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-      );
-    },
-    Footer: VirtuosoFooter,
-  }), [
-    sessionId,
-    isHistoryLoaded,
-    historyLoadError,
-    retryLoadHistory,
-    hasEarlierTurns,
-    earlierLoadError,
-    isLoadingEarlier,
-    handleLoadEarlier,
-  ]);
+  const followTailActive = isStreaming && !userScrolledUpRef.current && hitBottom;
 
   return (
     <div 
@@ -357,7 +363,7 @@ export default function ChatCanvas({
       className="flex-1 min-w-0 min-h-0 bg-[var(--bg-app)] flex flex-col h-full overflow-hidden relative font-sans text-[var(--text-primary)] transition-colors"
     >
       
-      {/* Main Chat Feed (Powered by react-virtuoso for zero-jank dynamic virtualization & prepending) */}
+      {/* Main Chat Feed (Native scroll container matching deepseek-harness ChatView.tsx — zero virtualizer oscillation) */}
       {chatMessages.length === 0 ? (
         <div 
           ref={chatScrollContainerRef} 
@@ -373,41 +379,45 @@ export default function ChatCanvas({
           </div>
         </div>
       ) : (
-        <Virtuoso
+        <div
           key={sessionId || 'default_session'}
-          ref={virtuosoRef}
-          data={turns}
-          firstItemIndex={firstItemIndex}
-          initialTopMostItemIndex={Math.max(0, turns.length - 1)}
-          followOutput={(isAtBottom) => (!userScrolledUpRef.current && isAtBottom && hitBottom ? 'auto' : false)}
-          startReached={isStreaming ? undefined : handleLoadEarlier}
-          computeItemKey={(_, turn) => turn.id || String(turn.flatIdx)}
-          atBottomStateChange={(atBottom) => {
-            if (!atBottom) {
-              setHitBottom(false);
-            } else if (!userScrolledUpRef.current) {
-              setHitBottom(true);
-            }
-          }}
-          atBottomThreshold={15}
-          increaseViewportBy={{ top: 4000, bottom: 4000 }}
-          minOverscanItemCount={{ top: 1, bottom: 1 }}
-          scrollerRef={(el) => {
-            if (el instanceof HTMLElement) {
-              el.style.overflowAnchor = 'none';
-              (chatScrollContainerRef as any).current = el;
-            }
-          }}
-          style={{ overflowX: 'hidden', overflowAnchor: 'none' }}
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [overflow-anchor:none] custom-scrollbar relative bg-[var(--bg-app)]"
-          components={virtuosoComponents}
-          itemContent={(index, turn) => {
-            // Virtuoso passes `firstItemIndex + arrayIndex`; subtract `firstItemIndex` for 0-based turn checks.
-            const turnIndex = index - firstItemIndex;
+          ref={chatScrollContainerRef}
+          onScroll={handleScroll}
+          style={{ overflowX: 'hidden', overflowAnchor: followTailActive ? 'none' : 'auto' }}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar relative bg-[var(--bg-app)]"
+        >
+          <div className="max-w-3xl mx-auto w-full pt-2 px-4 sm:px-6">
+            <ChatHistoryLoadState
+              sessionId={sessionId}
+              isHistoryLoaded={isHistoryLoaded}
+              historyLoadError={historyLoadError}
+              retryLoadHistory={retryLoadHistory}
+            />
+            {hasEarlierTurns && (
+              <div className="flex justify-center -mt-1 -mb-1 pb-1.5 min-h-[24px]">
+                {earlierLoadError ? (
+                  <button
+                    type="button"
+                    onClick={handleLoadEarlier}
+                    className="text-xs text-rose-500 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-300 underline font-medium cursor-pointer py-1 px-2 rounded bg-rose-500/10 hover:bg-rose-500/20 transition-colors"
+                  >
+                    Failed to load earlier turns. Click to retry.
+                  </button>
+                ) : isLoadingEarlier ? (
+                  <div className="flex items-center gap-2 text-xs text-zinc-400">
+                    <span className="lv-comet-spinner w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
+                    <span>Loading earlier turns...</span>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          {turns.map((turn, turnIndex) => {
             const isLastTurn = turnIndex === turns.length - 1;
-            const turnKey = turn.id || `turn_${turn.flatIdx}_${index}`;
+            const turnKey = turn.id || `turn_${turn.flatIdx}_${turnIndex}`;
             return (
-              <div className="max-w-3xl mx-auto w-full py-1 px-2.5 sm:px-3.5">
+              <div key={turnKey} className="max-w-3xl mx-auto w-full py-1 px-2.5 sm:px-3.5">
                 <MountedTurnRow
                   turn={turn}
                   turnKey={turnKey}
@@ -423,8 +433,10 @@ export default function ChatCanvas({
                 />
               </div>
             );
-          }}
-        />
+          })}
+
+          <VirtuosoFooter />
+        </div>
       )}
 
       {/* Bottom Composer Dock */}
