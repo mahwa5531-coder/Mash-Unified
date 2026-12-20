@@ -13,10 +13,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
-from nexau.core.messages import Message, Role, TextBlock
+from nexau.core.messages import Message, Role, TextBlock, ToolUseBlock
 
 from ...utils.token_counter import TokenCounter
 from ..hooks import BeforeModelHookInput, HookResult, Middleware
@@ -144,7 +145,12 @@ class RoundAndTokenReminderMiddleware(Middleware):
         max_ctx = self.max_context_tokens or 0
         warning_threshold = min(3 * self.desired_max_tokens, max(1, int(max_ctx * 0.20))) if max_ctx > 0 else 3 * self.desired_max_tokens
 
-        is_urgent = (remaining_iterations is not None and remaining_iterations <= 1) or (remaining_tokens < warning_threshold)
+        repeat_tool_hint = self._build_repeat_tool_hint(hook_input.messages)
+        is_urgent = (
+            (remaining_iterations is not None and remaining_iterations <= 1)
+            or (remaining_tokens < warning_threshold)
+            or bool(repeat_tool_hint)
+        )
 
         # On routine turns without urgent conditions, suppress reminder noise unless explicitly enabled
         if not self.enable_routine_reminders and not is_urgent:
@@ -167,6 +173,9 @@ class RoundAndTokenReminderMiddleware(Middleware):
                 remaining_tokens=remaining_tokens,
                 desired_max_tokens=self.desired_max_tokens,
             ))
+
+        if repeat_tool_hint:
+            hints.append(repeat_tool_hint)
 
         hint_content = "\n\n".join(hints)
         framework_message = [Message(role=Role.FRAMEWORK, content=[TextBlock(text=hint_content)])] if hint_content else []
@@ -239,4 +248,35 @@ class RoundAndTokenReminderMiddleware(Middleware):
         return (
             f"🔄 Token Usage: {current_prompt_tokens}/{max_tokens} in the current prompt - {remaining_tokens} tokens left."
             f" Continue your response if you have more to say, or if you need to make additional tool calls or sub-agent calls."
+        )
+
+    @staticmethod
+    def _build_repeat_tool_hint(
+        messages: list[Message],
+        thresholds: tuple[int, ...] = (3, 5, 8),
+    ) -> str:
+        """Advise the model when the exact same tool call repeats consecutively (dsh [3, 5, 8] pattern)."""
+        # ponytail: exact canonical JSON match only (does not fuzz-match near-duplicate args like page offsets).
+        calls: list[tuple[str, str]] = []
+        for msg in reversed(messages):
+            if msg.role == Role.USER:
+                break
+            if msg.role == Role.ASSISTANT:
+                for block in reversed(msg.content):
+                    if isinstance(block, ToolUseBlock):
+                        calls.append((block.name, json.dumps(block.input, sort_keys=True, default=str)))
+        if not calls:
+            return ""
+        target = calls[0]
+        streak = 0
+        for call in calls:
+            if call == target:
+                streak += 1
+            else:
+                break
+        if streak not in thresholds:
+            return ""
+        return (
+            f"You have called `{target[0]}` with the exact same arguments {streak} times in a row. "
+            f"Review the previous result, change your approach, or finish with what you have."
         )
