@@ -13,6 +13,7 @@ const testSuites = [
   { name: 'File Viewer & Composer', cmd: 'node', args: ['tests/test_file_viewer_and_composer.mjs'] },
   { name: 'Clean Title & Tags', cmd: 'npx', args: ['tsx', 'tests/test_clean_title_and_tags.ts'] },
   { name: 'Tool Actions & Timeline', cmd: 'npx', args: ['tsx', 'tests/test_tool_actions_and_timeline.ts'] },
+  { name: 'Sequential Thought Grouping & Streaming Fold', cmd: 'npx', args: ['tsx', 'tests/test_sequential_thought_grouping.ts'] },
   { name: 'Deletion Error Handling', cmd: 'npx', args: ['tsx', 'tests/test_deletion_error_handling.ts'] },
   { name: 'Execution Status Disclosure', cmd: 'node', args: ['tests/test_execution_status_disclosure.mjs'] },
   { name: 'Stream Idempotency & CRLF', cmd: 'npx', args: ['tsx', 'tests/test_stream_idempotency_and_crlf.ts'] },

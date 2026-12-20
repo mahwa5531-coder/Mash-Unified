@@ -9,6 +9,7 @@ import {
   formatDurationDisplay,
   parseToolItem,
   groupTimelineEntries,
+  partitionStreamingTimeline,
 } from './work-log/toolTimeline';
 import type { ToolCallItem, ExecutionStep, TimelineEntry } from './work-log/types';
 
@@ -65,6 +66,7 @@ export default function TaskWorkLogAccordion({
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
   const [expandedCmds, setExpandedCmds] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [streamEarlierOpen, setStreamEarlierOpen] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const thoughtScrollRef = useRef<HTMLDivElement>(null);
 
@@ -278,10 +280,29 @@ export default function TaskWorkLogAccordion({
   // - If no tool/thought is visible yet and no prose has started, show "Working..."
   if (isStreaming) {
     if (groupedTimeline.length > 0) {
+      const { foldableEarlier, pendingApprovals, activeTail, foldLabel } = partitionStreamingTimeline(groupedTimeline, 1);
+
       return (
         <div className="w-full min-w-0 text-[13px] font-sans my-1 select-none">
           <div className="flex flex-col gap-1 py-1 text-xs mb-1">
-            {groupedTimeline.map((entry) => renderTimelineRow(entry, false))}
+            {foldableEarlier.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={streamEarlierOpen}
+                  onClick={() => setStreamEarlierOpen((v) => !v)}
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-normal py-0.5 px-1 -mx-1 rounded-md hover:bg-muted/50 transition-all cursor-pointer select-none w-fit group"
+                >
+                  <span className="font-sans">
+                    {streamEarlierOpen ? `Hide ${foldLabel.replace(/^Working · /, '')}` : foldLabel}
+                  </span>
+                  <ChevronRight size={11} className={cn("text-muted-foreground group-hover:text-foreground transition-transform", streamEarlierOpen && "rotate-90")} />
+                </button>
+                {streamEarlierOpen && foldableEarlier.map((entry) => renderTimelineRow(entry, false))}
+              </>
+            )}
+            {pendingApprovals.map((entry) => renderTimelineRow(entry, false))}
+            {activeTail.map((entry) => renderTimelineRow(entry, false))}
           </div>
         </div>
       );

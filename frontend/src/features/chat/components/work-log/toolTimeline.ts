@@ -302,6 +302,38 @@ export function parseToolItem(t: ToolCallItem, tIdx: number | string): TimelineE
   }
 }
 
+const isExploration = (type: string) =>
+  type === 'search' || type === 'code_search' || type === 'web_search' || type === 'web_fetch' || type === 'file_read' || type === 'folder_view';
+
+// Sequential run grouper: bridges intermediate thoughts so `Thought -> Cmd -> Thought -> Cmd` stays grouped.
+// Never swallows trailing thoughts, approval cards, text notes, or other tool types.
+function collectSequentialGroup(
+  entries: TimelineEntry[],
+  startIdx: number,
+  matches: (entry: TimelineEntry) => boolean,
+): { group: TimelineEntry[]; nextIdx: number } {
+  const group: TimelineEntry[] = [entries[startIdx]];
+  let j = startIdx + 1;
+  while (j < entries.length) {
+    if (matches(entries[j])) {
+      group.push(entries[j]);
+      j++;
+      continue;
+    }
+    // Look ahead past consecutive thought rows only if another matching tool follows
+    let k = j;
+    while (k < entries.length && entries[k].type === 'thought') {
+      k++;
+    }
+    if (k > j && k < entries.length && matches(entries[k])) {
+      j = k;
+      continue;
+    }
+    break;
+  }
+  return { group, nextIdx: j };
+}
+
 /**
  * Group consecutive tools (>= 2) of the same category into tidy expandable group entries:
  * - 2+ commands -> 'command_group' ("Ran 3 commands ›")
@@ -357,14 +389,9 @@ export function groupTimelineEntries(entries: TimelineEntry[]): TimelineEntry[] 
       continue;
     }
 
-    // 1. Group consecutive commands (>= 2)
+    // 1. Group sequential commands (>= 2), bridging intermediate thoughts
     if (current.type === 'command') {
-      const group: TimelineEntry[] = [current];
-      let j = i + 1;
-      while (j < entries.length && entries[j].type === 'command') {
-        group.push(entries[j]);
-        j++;
-      }
+      const { group, nextIdx } = collectSequentialGroup(entries, i, (e) => e.type === 'command');
       if (group.length > 1) {
         const isRunning = group.some(e => isToolRunning(e.data?.tool));
         const isCancelled = group.some(e => e.data?.tool?.status === 'cancelled');
@@ -378,19 +405,14 @@ export function groupTimelineEntries(entries: TimelineEntry[]): TimelineEntry[] 
           },
           items: group,
         });
-        i = j;
+        i = nextIdx;
         continue;
       }
     }
 
-    // 2. Group consecutive edits (>= 2)
+    // 2. Group sequential edits (>= 2), bridging intermediate thoughts
     if (current.type === 'edit') {
-      const group: TimelineEntry[] = [current];
-      let j = i + 1;
-      while (j < entries.length && entries[j].type === 'edit') {
-        group.push(entries[j]);
-        j++;
-      }
+      const { group, nextIdx } = collectSequentialGroup(entries, i, (e) => e.type === 'edit');
       if (group.length > 1) {
         const isRunning = group.some(e => isToolRunning(e.data?.tool));
         const isCancelled = group.some(e => e.data?.tool?.status === 'cancelled');
@@ -412,31 +434,23 @@ export function groupTimelineEntries(entries: TimelineEntry[]): TimelineEntry[] 
           },
           items: group,
         });
-        i = j;
+        i = nextIdx;
         continue;
       }
     }
 
-    // 3. Group consecutive file reads / searches / folder views (>= 2)
-    const isExploration = (type: string) =>
-      type === 'search' || type === 'code_search' || type === 'web_search' || type === 'web_fetch' || type === 'file_read' || type === 'folder_view';
-
+    // 3. Group sequential file reads / searches / folder views (>= 2), bridging intermediate thoughts
     if (isExploration(current.type)) {
-      const group: TimelineEntry[] = [current];
-      let j = i + 1;
-      while (j < entries.length && isExploration(entries[j].type)) {
-        group.push(entries[j]);
-        j++;
-      }
+      const { group, nextIdx } = collectSequentialGroup(entries, i, (e) => isExploration(e.type));
       if (group.length > 1) {
         const isRunning = group.some(e => isToolRunning(e.data?.tool));
         const isCancelled = group.some(e => e.data?.tool?.status === 'cancelled');
         const allReads = group.every(e => e.type === 'file_read' || e.type === 'folder_view');
         const allSearches = group.every(e => e.type === 'search' || e.type === 'code_search' || e.type === 'web_search' || e.type === 'web_fetch');
-        const label = allReads 
-          ? `${group.length} files` 
-          : allSearches 
-            ? `${group.length} searches` 
+        const label = allReads
+          ? `${group.length} files`
+          : allSearches
+            ? `${group.length} searches`
             : `${group.length} files & searches`;
         result.push({
           id: `exploration-group-${i}`,
@@ -449,7 +463,7 @@ export function groupTimelineEntries(entries: TimelineEntry[]): TimelineEntry[] 
           },
           items: group,
         });
-        i = j;
+        i = nextIdx;
         continue;
       }
     }
@@ -460,4 +474,41 @@ export function groupTimelineEntries(entries: TimelineEntry[]): TimelineEntry[] 
   }
 
   return result;
+}
+
+// Partition grouped timeline for live streaming: keeps active tail + pending approvals visible.
+export function partitionStreamingTimeline(entries: TimelineEntry[], visibleTail = 1) {
+  if (entries.length <= visibleTail) {
+    return { foldableEarlier: [] as TimelineEntry[], pendingApprovals: [] as TimelineEntry[], activeTail: entries, foldLabel: '' };
+  }
+
+  const tailCount = Math.max(1, visibleTail);
+  const earlier = entries.slice(0, -tailCount);
+  const activeTail = entries.slice(-tailCount);
+  const isPending = (e: TimelineEntry) =>
+    e.type === 'approval' || (e.data?.tool?.status === 'pending_approval' && !e.data.tool.decision);
+
+  const pendingApprovals = earlier.filter(isPending);
+  const foldableEarlier = earlier.filter((e) => !isPending(e));
+
+  // ponytail: O(n) single-pass summary over grouped entries; no extra cache needed.
+  let cmd = 0, explore = 0, edit = 0;
+  for (const e of foldableEarlier) {
+    const n = Number(e.data?.count) || 1;
+    if (e.type === 'command' || e.type === 'command_group') cmd += n;
+    else if (e.type === 'edit' || e.type === 'edit_group') edit += n;
+    else if (e.type === 'exploration_group' || isExploration(e.type)) explore += n;
+  }
+
+  const parts = [
+    cmd && `${cmd} ${cmd === 1 ? 'command' : 'commands'}`,
+    explore && `${explore} ${explore === 1 ? 'file' : 'files'}`,
+    edit && `${edit} ${edit === 1 ? 'edit' : 'edits'}`,
+  ].filter(Boolean);
+
+  const foldLabel = parts.length
+    ? `Working · ${parts.join(', ')}`
+    : `Working · ${foldableEarlier.length} earlier ${foldableEarlier.length === 1 ? 'step' : 'steps'}`;
+
+  return { foldableEarlier, pendingApprovals, activeTail, foldLabel };
 }

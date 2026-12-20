@@ -36,11 +36,11 @@ export default function Home() {
         const saved = localStorage.getItem('mash_sidebar_width');
         if (saved) {
           const parsed = parseInt(saved, 10);
-          if (!isNaN(parsed)) return Math.min(380, Math.max(280, parsed));
+          if (!isNaN(parsed)) return Math.min(380, Math.max(270, parsed));
         }
       } catch {}
     }
-    return 280;
+    return 270;
   });
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
   const [isRightSidebarMaximized, setIsRightSidebarMaximized] = useState(false);

@@ -99,8 +99,8 @@ def _build_agent_config() -> AgentConfig:
         base_url=default_base_url,
         api_key=active_key,
         max_tokens=int(os.getenv("LLM_MAX_TOKENS")) if os.getenv("LLM_MAX_TOKENS") else None,
-        timeout=float(os.getenv("LLM_TIMEOUT", "120.0")),
-        stream_idle_timeout=float(os.getenv("LLM_STREAM_IDLE_TIMEOUT", "120.0")),
+        timeout=float(os.getenv("LLM_TIMEOUT", "300.0")),
+        stream_idle_timeout=float(os.getenv("LLM_STREAM_IDLE_TIMEOUT", "300.0")),
         # ponytail: LLMCaller owns retries (agent_config.retry_attempts); disable inner OpenAI SDK retry loop to avoid 7x8 amplification.
         max_retries=0,
     )
