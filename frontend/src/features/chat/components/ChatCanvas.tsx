@@ -390,7 +390,7 @@ export default function ChatCanvas({
             }
           }}
           atBottomThreshold={15}
-          increaseViewportBy={{ top: 1200, bottom: 1200 }}
+          increaseViewportBy={{ top: 4000, bottom: 4000 }}
           minOverscanItemCount={{ top: 1, bottom: 1 }}
           scrollerRef={(el) => {
             if (el instanceof HTMLElement) {
