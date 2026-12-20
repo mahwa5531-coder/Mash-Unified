@@ -137,7 +137,10 @@ export function sanitizeChartOption(
 
   const rawTooltip = clean.tooltip && typeof clean.tooltip === 'object' && !Array.isArray(clean.tooltip) ? { ...clean.tooltip } : {};
   if (typeof rawTooltip.formatter === 'string') {
-    rawTooltip.formatter = rawTooltip.formatter.replace(/<[^>]*>/g, '').replace(/javascript:/gi, '');
+    rawTooltip.formatter = rawTooltip.formatter
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]*>/g, '')
+      .replace(/javascript:/gi, '');
   } else if (rawTooltip.formatter) {
     delete rawTooltip.formatter;
   }
@@ -157,6 +160,12 @@ export function sanitizeChartOption(
     aria: { enabled: true, decal: { show: decal } },
     tooltip: {
       trigger: ['bar', 'line', 'boxplot'].includes(primaryType) && !clean.calendar ? 'axis' : 'item',
+      confine: true,
+      backgroundColor: isDark ? '#18181b' : '#ffffff',
+      borderColor: isDark ? '#3f3f46' : '#e4e4e7',
+      borderWidth: 1,
+      padding: [8, 12],
+      textStyle: { color: isDark ? '#f4f4f5' : '#18181b', fontSize: 12 },
       ...rawTooltip,
       renderMode: 'richText',
     },
@@ -199,6 +208,7 @@ export function sanitizeChartOption(
     const next: Record<string, any> = {
       ...s,
       animationDuration: s.animationDuration ?? 320,
+      ...(isMultiSeries && !s.silent ? { emphasis: s.emphasis ?? { focus: 'series' } } : {}),
     };
 
     // Keep 'transparent' for Waterfall silent base series; strip arbitrary LLM hex colors
@@ -349,11 +359,13 @@ export function sanitizeChartOption(
   if (!interactiveZoom) {
     delete safeOption.dataZoom;
   } else if (isCartesian && !clean.calendar && !clean.dataZoom) {
+    const primaryCatAxis = [clean.xAxis, clean.yAxis].flat().find((a: any) => Array.isArray(a?.data));
+    const showSlider = (primaryCatAxis?.data?.length ?? 0) > 8;
     safeOption.dataZoom = [
       { type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true },
-      { type: 'slider', height: 16, bottom: showLegend ? 34 : 8 },
+      ...(showSlider ? [{ type: 'slider', height: 16, bottom: showLegend ? 40 : 12 }] : []),
     ];
-    safeOption.grid.bottom = showLegend ? 72 : 44;
+    safeOption.grid.bottom = showSlider ? (showLegend ? 88 : 54) : (showLegend ? 44 : 20);
   }
 
   const finalOption = mediaRules.length > 0 ? { baseOption: safeOption, media: mediaRules } : safeOption;

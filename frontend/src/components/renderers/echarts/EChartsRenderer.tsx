@@ -270,6 +270,7 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   const [decal, setDecal] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const cardRef = useRef<HTMLDivElement>(null);
   const inlineInstanceRef = useRef<ECharts | null>(null);
@@ -291,7 +292,10 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   );
 
   useEffect(() => {
-    if (!isModalOpen) return;
+    if (!isModalOpen) {
+      setModalError(null);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsModalOpen(false);
     };
@@ -451,15 +455,25 @@ export const EChartsRenderer = memo(function EChartsRenderer({
               </div>
             </div>
             <div className="p-4">
-              <EChartsSurface
-                option={modalParsed.option}
-                baseHeight={modalParsed.heightPx}
-                fixedHeight="68vh"
-                isDark={isDark}
-                alwaysVisible={true}
-                onError={setRenderError}
-                onInstance={setModalRef}
-              />
+              {modalError ? (
+                <VisualFallbackCard
+                  icon={<BarChart3 size={18} strokeWidth={1.75} />}
+                  title="Unable to display chart"
+                  description="This expanded view could not be plotted. The inline chart below is unaffected."
+                  onRetry={() => setModalError(null)}
+                  className="my-0"
+                />
+              ) : (
+                <EChartsSurface
+                  option={modalParsed.option}
+                  baseHeight={modalParsed.heightPx}
+                  fixedHeight="68vh"
+                  isDark={isDark}
+                  alwaysVisible={true}
+                  onError={setModalError}
+                  onInstance={setModalRef}
+                />
+              )}
             </div>
           </div>
         </div>,
