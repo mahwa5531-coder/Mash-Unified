@@ -35,6 +35,59 @@ from openai import AsyncStream, Stream
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
 
+def _is_token_expired_401(exc: BaseException) -> bool:
+    """True for HTTP 401 / TOKEN_EXPIRED errors that can be recovered by rotating the access token."""
+    status = getattr(exc, "status_code", None)
+    if status == 401:
+        return True
+    msg = str(exc).lower()
+    return "token_expired" in msg or "access token has expired" in msg or "error code: 401" in msg
+
+
+def _apply_refreshed_token(client: Any, new_token: str | None) -> bool:
+    if not new_token or client is None or not hasattr(client, "api_key"):
+        return False
+    if client.api_key == new_token:
+        return False
+    client.api_key = new_token
+    return True
+
+
+def _maybe_refresh_client_token_sync(client: Any, *, force_refresh: bool = False) -> bool:
+    """Refresh connector RAM access token proactively or on 401 when running inside LedgerVouch."""
+    # ponytail: uses app.services.auth_tokens lazily so standalone NexAU has zero connector dependency.
+    try:
+        from app.services.auth_tokens import ensure_valid_token
+    except Exception:
+        return False
+    try:
+        import asyncio
+        asyncio.get_running_loop()
+        return False  # Inside an active event loop thread; async path handles refresh
+    except RuntimeError:
+        pass
+    try:
+        new_token = asyncio.run(ensure_valid_token(force_refresh=force_refresh))
+        return _apply_refreshed_token(client, new_token)
+    except Exception as exc:
+        logger.debug("Mid-run sync token refresh skipped: %s", exc)
+        return False
+
+
+async def _maybe_refresh_client_token_async(client: Any, *, force_refresh: bool = False) -> bool:
+    """Async counterpart for mid-run proactive and reactive 401 access token refresh."""
+    try:
+        from app.services.auth_tokens import ensure_valid_token
+    except Exception:
+        return False
+    try:
+        new_token = await ensure_valid_token(force_refresh=force_refresh)
+        return _apply_refreshed_token(client, new_token)
+    except Exception as exc:
+        logger.debug("Mid-run async token refresh skipped: %s", exc)
+        return False
+
+
 def _is_non_retryable_llm_error(exc: Exception) -> bool:
     """Return True for terminal auth/permission/validation/window-quota errors that will not succeed on immediate retry."""
     status = getattr(exc, "status_code", None)
@@ -541,14 +594,29 @@ class LLMCaller:
         )
 
         client = params.openai_client if params.openai_client is not None else self.openai_client
-        response_content = call_llm_with_different_client(
-            client,
-            self.llm_config,
-            kwargs,
-            middleware_manager=self.middleware_manager,
-            model_call_params=params,
-            tracer=self._get_tracer(),
-        )
+        _maybe_refresh_client_token_sync(client, force_refresh=False)
+        try:
+            response_content = call_llm_with_different_client(
+                client,
+                self.llm_config,
+                kwargs,
+                middleware_manager=self.middleware_manager,
+                model_call_params=params,
+                tracer=self._get_tracer(),
+            )
+        except Exception as exc:
+            if _is_token_expired_401(exc) and _maybe_refresh_client_token_sync(client, force_refresh=True):
+                logger.info("🔄 Access token expired mid-run; refreshed and retrying LLM step once")
+                response_content = call_llm_with_different_client(
+                    client,
+                    self.llm_config,
+                    kwargs,
+                    middleware_manager=self.middleware_manager,
+                    model_call_params=params,
+                    tracer=self._get_tracer(),
+                )
+            else:
+                raise
 
         stop = kwargs.get("stop", [])
         if isinstance(stop, str):
@@ -601,14 +669,29 @@ class LLMCaller:
         )
 
         async_client = self.async_openai_client
-        response_content = await call_llm_with_different_client_async(
-            async_client,
-            self.llm_config,
-            kwargs,
-            middleware_manager=self.middleware_manager,
-            model_call_params=params,
-            tracer=self._get_tracer(),
-        )
+        await _maybe_refresh_client_token_async(async_client, force_refresh=False)
+        try:
+            response_content = await call_llm_with_different_client_async(
+                async_client,
+                self.llm_config,
+                kwargs,
+                middleware_manager=self.middleware_manager,
+                model_call_params=params,
+                tracer=self._get_tracer(),
+            )
+        except Exception as exc:
+            if _is_token_expired_401(exc) and await _maybe_refresh_client_token_async(async_client, force_refresh=True):
+                logger.info("🔄 Access token expired mid-run; refreshed and retrying async LLM step once")
+                response_content = await call_llm_with_different_client_async(
+                    async_client,
+                    self.llm_config,
+                    kwargs,
+                    middleware_manager=self.middleware_manager,
+                    model_call_params=params,
+                    tracer=self._get_tracer(),
+                )
+            else:
+                raise
 
         stop = kwargs.get("stop", [])
         if isinstance(stop, str):

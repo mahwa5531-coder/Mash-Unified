@@ -151,10 +151,12 @@ export function finalizeStreamSession(activeSid: string, isViewed = true): { upd
     updatedMessages = s.chatMessages;
     const wasAborted = s.wasUserAborted;
     s.wasUserAborted = false;
+    const targetIdx = findTargetAssistantIdx(s.chatMessages, s.activeTurnId);
+    const endedWithError = targetIdx >= 0 && s.chatMessages[targetIdx]?.status === 'error';
     const hasPending = s.chatMessages.some((m) => m.tools?.some((t) => t.status === 'pending_approval' && !t.decision));
-    if (wasAborted && s.queuedMessages?.length) {
+    if ((wasAborted || endedWithError) && s.queuedMessages?.length) {
       s.isQueuePaused = true;
-    } else if (!wasAborted && !hasPending && s.queuedMessages?.length) {
+    } else if (!wasAborted && !endedWithError && !hasPending && s.queuedMessages?.length) {
       s.isQueuePaused = false;
       nextQueuedMsg = s.queuedMessages.shift() || null;
       persistSessionQueue(activeSid, s.queuedMessages);
