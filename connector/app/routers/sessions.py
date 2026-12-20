@@ -170,11 +170,7 @@ async def queue_session_steering(
     if not msg:
         return {"status": "error", "message": "Empty message"}
 
-    # 1. Maintain in-memory mailbox for middleware polling
-    queue_steering_message(session_id, msg)
-
-    # 2. DeepSeek Harness pattern - bridge directly to active running agent executor
-    # so mid-flight steering interrupts or is queued natively without dropping on final turn.
+    # 1. DeepSeek Harness pattern: claim directly into the active running agent executor first.
     delivered_to_agent = False
     if request:
         try:
@@ -194,6 +190,10 @@ async def queue_session_steering(
                             break
         except Exception as e:
             logger.warning("Direct agent steer injection failed: %s", e)
+
+    # 2. Only hold in the pending mailbox when no active executor claimed it (no duplicate pending state).
+    if not delivered_to_agent:
+        queue_steering_message(session_id, msg)
 
     return {
         "status": "queued",

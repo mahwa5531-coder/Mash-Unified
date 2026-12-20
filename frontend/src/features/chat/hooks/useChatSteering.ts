@@ -56,7 +56,8 @@ export function useChatSteering({
           clearSessionQueue(activeSid).catch(() => {});
           await onSendMessage(msgToInject, false, false, activeSid);
         } else {
-          // Echo injected steer into local chat messages so user sees it immediately
+          // Insert steered user message immediately BEFORE the active streaming assistant bubble
+          // so the reply it steers stays underneath it instead of leaving an orphaned user bubble at the bottom.
           const userSteerMsg: Message = {
             id: `msg_steer_${Date.now()}`,
             role: 'user',
@@ -66,7 +67,14 @@ export function useChatSteering({
             thoughts: [],
             tools: [],
           };
-          s.chatMessages = [...s.chatMessages, userSteerMsg];
+          const msgs = [...s.chatMessages];
+          const lastIdx = msgs.length - 1;
+          if (lastIdx >= 0 && msgs[lastIdx]?.role === 'assistant' && msgs[lastIdx]?.status === 'running') {
+            msgs.splice(lastIdx, 0, userSteerMsg);
+          } else {
+            msgs.push(userSteerMsg);
+          }
+          s.chatMessages = msgs;
           notifyStoreListeners();
         }
       } catch (_err) {

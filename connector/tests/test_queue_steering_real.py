@@ -56,7 +56,8 @@ async def test_queue_real_active_agent_delivery_and_edge_cases():
             data = ok_res.json()
             assert data["status"] == "queued"
             assert data["delivered_to_agent"] is True
-            assert data["total_queued"] == 1
+            # Claimed directly by running agent — pending mailbox must stay empty (no duplicate pending state)
+            assert data["total_queued"] == 0
             assert len(fake_agent.queued_messages) == 1
             enqueued = fake_agent.queued_messages[0]
             assert enqueued["role"] == "user"
@@ -66,7 +67,7 @@ async def test_queue_real_active_agent_delivery_and_edge_cases():
             # 3. Out-of-range DELETE ?index=99 does not crash or corrupt queue
             oob_res = await client.delete(f"/sessions/{sid}/queue?index=99")
             assert oob_res.status_code == 200
-            assert oob_res.json()["count"] == 1
+            assert oob_res.json()["count"] == 0
 
             # 4. After agent exits _running_agents, POST returns delivered_to_agent=False
             async with sse_stub._running_agents_lock:
@@ -79,7 +80,7 @@ async def test_queue_real_active_agent_delivery_and_edge_cases():
             idle_data = idle_res.json()
             assert idle_data["status"] == "queued"
             assert idle_data["delivered_to_agent"] is False
-            assert idle_data["total_queued"] == 2
+            assert idle_data["total_queued"] == 1
 
             # 5. Clear queue empties mailbox completely
             clr_res = await client.delete(f"/sessions/{sid}/queue")
