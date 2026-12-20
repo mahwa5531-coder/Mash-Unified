@@ -68,6 +68,9 @@ _CONTEXT_OVERFLOW_MARKERS = (
     # "The input (296915 tokens) is longer than the model's context length (262144 tokens)."
     "longer than the model",
     "model's context length",
+    # Gateway message-count caps (e.g. "messages exceed the maximum of 256")
+    "messages exceed",
+    "exceed the maximum",
 )
 CompactionPhase = Literal["before_model", "after_model", "wrap_model_call"]
 CompactionMode = Literal["regular", "emergency"]
