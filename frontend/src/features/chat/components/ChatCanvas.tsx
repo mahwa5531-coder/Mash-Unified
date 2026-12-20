@@ -80,7 +80,7 @@ const MountedTurnRow = memo(function MountedTurnRow({
   return (
     <TurnViewportProvider isNearViewport={true}>
       <div 
-        className="flex flex-col w-full relative pb-3 border-b border-zinc-200/50 dark:border-white/[0.04] last:border-b-0 last:pb-1"
+        className="flex flex-col w-full relative pb-3 bg-[var(--bg-app)] border-b border-zinc-200/50 dark:border-white/[0.04] last:border-b-0 last:pb-1"
       >
         {!isSyntheticContext && (
           <div className="py-2.5">
@@ -399,7 +399,7 @@ export default function ChatCanvas({
             }
           }}
           style={{ overflowX: 'hidden', overflowAnchor: 'none' }}
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [overflow-anchor:none] custom-scrollbar relative"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [overflow-anchor:none] custom-scrollbar relative bg-[var(--bg-app)]"
           components={virtuosoComponents}
           itemContent={(index, turn) => {
             // Virtuoso passes `firstItemIndex + arrayIndex`; subtract `firstItemIndex` for 0-based turn checks.

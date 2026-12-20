@@ -3,11 +3,6 @@
 // custom frameless window management, and zero-zombie-process cleanup on Windows.
 
 const { app, session } = require('electron');
-
-// Prevent Electron 34 / D3D11 scroll-layer ghosting & double-painted text frames on Windows.
-if (process.platform === 'win32') {
-  app.commandLine.appendSwitch('disable-gpu-compositing');
-}
 let log = console;
 try {
   log = require('electron-log/main');
