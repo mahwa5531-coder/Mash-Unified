@@ -97,8 +97,11 @@ export class InFlightToolTracker {
   handlePendingApproval(rawId: string, toolName: string, params: any, prompt?: string, action?: string, runId?: string, onToolCall?: (t: ToolCall) => void) {
     const cid = this.callId(rawId, runId);
     this.completedToolIds.add(cid);
-    const meta = extractToolMetadata({ toolSummary: prompt, toolAction: action }, params);
-    if (onToolCall) onToolCall({ id: cid, name: toolName || 'action', args: params || {}, status: 'pending_approval', toolSummary: meta.toolSummary, toolAction: meta.toolAction });
+    const paramMeta = extractToolMetadata(undefined, params);
+    const cleanPrompt = typeof prompt === 'string' && !prompt.trim().endsWith('?') ? prompt : undefined;
+    const toolSummary = paramMeta.toolSummary || cleanPrompt;
+    const toolAction = paramMeta.toolAction || action;
+    if (onToolCall) onToolCall({ id: cid, name: toolName || 'action', args: params || {}, status: 'pending_approval', toolSummary, toolAction });
   }
 
   finalizeRunningTools(status: 'completed' | 'cancelled' = 'completed', onToolCall?: (t: ToolCall) => void) {

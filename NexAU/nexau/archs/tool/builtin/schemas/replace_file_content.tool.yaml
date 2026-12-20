@@ -48,5 +48,7 @@ input_schema:
     - file_path
     - old_string
     - new_string
+    - toolAction
+    - toolSummary
   additionalProperties: false
   $schema: http://json-schema.org/draft-07/schema#

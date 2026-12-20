@@ -85,7 +85,17 @@ export function ApprovalCard({
   const info = getToolHeaderInfo(toolName, resolvedCommand, args);
   const IconComponent = info.icon;
 
-  const currentSummary = toolSummary || args.toolSummary || info.defaultSummary;
+  const rawCandidateSummary = String(toolSummary || args.toolSummary || '').trim();
+  const looksLikeRawTechnicalText =
+    !rawCandidateSummary ||
+    rawCandidateSummary === resolvedCommand.trim() ||
+    rawCandidateSummary === resolvedPath.trim() ||
+    rawCandidateSummary.endsWith('?') ||
+    /^(python|node|npm|npx|git|pip|uv|powershell|pwsh|bash|sh|Get-ChildItem|Select-String|cat|ls|cd)\b/i.test(rawCandidateSummary) ||
+    /[\\/]/.test(rawCandidateSummary) ||
+    /^[a-zA-Z]:/.test(rawCandidateSummary);
+
+  const currentSummary = looksLikeRawTechnicalText ? info.defaultSummary : rawCandidateSummary;
   const currentAction = toolAction || args.toolAction || info.defaultAction;
 
   const activeStatus = localDecision

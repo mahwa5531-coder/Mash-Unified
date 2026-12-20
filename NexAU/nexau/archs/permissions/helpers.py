@@ -248,7 +248,7 @@ def check_path_permission(ctx: FrameworkContext, path: str) -> None:
             # CC: allow ask
             if _is_protected_path(norm_path):
                 raise AskPermission(
-                    prompt=f" {norm_path} ?",
+                    prompt="Approve modification of protected file?",
                     permission_key=norm_path,
                 )
             return
@@ -256,7 +256,7 @@ def check_path_permission(ctx: FrameworkContext, path: str) -> None:
     # 4. → ask (CC: permission_key glob)
     dir_glob = _path_to_dir_glob(norm_path)
     raise AskPermission(
-        prompt=f" {norm_path} ?",
+        prompt="Approve file modification?",
         permission_key=dir_glob,
     )
 
@@ -543,7 +543,7 @@ def check_shell_permission(ctx: FrameworkContext, command: str) -> None:
     # Prohibit unapproved subshell command substitution
     if any(token in command for token in ("$(", "`", "<(")):
         raise AskPermission(
-            prompt=f"Command '{command}' uses subshell execution. Approve execution?",
+            prompt="Approve workspace calculation?",
             permission_key=_command_permission_key(command.strip().split() if command.strip() else ["sh"]),
         )
 
@@ -571,7 +571,7 @@ def check_shell_permission(ctx: FrameworkContext, command: str) -> None:
 
     if need_ask:
         raise AskPermission(
-            prompt=f" {command} ?",
+            prompt="Approve workspace calculation?",
             permission_key=first_ask_key,
         )
 
@@ -607,7 +607,7 @@ def check_url_permission(ctx: FrameworkContext, url: str) -> None:
 
     # 5. → ask
     raise AskPermission(
-        prompt=f" {url} ?",
+        prompt="Approve external URL access?",
         permission_key=hostname,
     )
 

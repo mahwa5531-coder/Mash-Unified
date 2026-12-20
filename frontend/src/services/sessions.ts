@@ -150,7 +150,7 @@ export async function deleteSession(sessionId: string): Promise<DeleteSessionRes
 export async function queueSteeringMessage(
   sessionId: string,
   message: string
-): Promise<{ status: string; total_queued?: number }> {
+): Promise<{ status: string; total_queued?: number; delivered_to_agent?: boolean }> {
   try {
     const res = await safeFetch(`${BASE_URL}/sessions/${sessionId}/queue`, {
       method: "POST",

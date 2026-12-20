@@ -42,8 +42,8 @@ export function useChatSteering({
     if (s.isStreaming) {
       // Send mid-flight steering message directly to the running agent (DeepSeek Harness pattern)
       try {
-        const ok = await queueSteeringMessage(activeSid, msgToInject);
-        if (!ok) {
+        const res = await queueSteeringMessage(activeSid, msgToInject);
+        if (!res || res.status !== 'queued') {
           // Restore on failure to prevent silent message loss
           s.queuedMessages.splice(index, 0, msgToInject);
           persistSessionQueue(activeSid, s.queuedMessages);
@@ -51,6 +51,10 @@ export function useChatSteering({
             setQueuedMessages([...s.queuedMessages]);
           }
           notifyStoreListeners();
+        } else if (res.delivered_to_agent === false) {
+          // Turn finished right as Send now was clicked; remove from backend mailbox and dispatch as a new turn
+          clearSessionQueue(activeSid).catch(() => {});
+          await onSendMessage(msgToInject, false, false, activeSid);
         } else {
           // Echo injected steer into local chat messages so user sees it immediately
           const userSteerMsg: Message = {
@@ -67,7 +71,7 @@ export function useChatSteering({
         }
       } catch (_err) {
         s.queuedMessages.splice(index, 0, msgToInject);
-          persistSessionQueue(activeSid, s.queuedMessages);
+        persistSessionQueue(activeSid, s.queuedMessages);
         if (activeSid === activeSessionIdRef.current) {
           setQueuedMessages([...s.queuedMessages]);
         }

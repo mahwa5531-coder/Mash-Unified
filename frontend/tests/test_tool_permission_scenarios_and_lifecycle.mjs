@@ -24,8 +24,9 @@ console.log('[Section 1] Verifying ApprovalCard Source Invariants...');
   assert.ok(cardCode.includes("defaultSummary: 'External web request'"));
   assert.ok(cardCode.includes("defaultSummary: 'File modification'"));
 
-  // Must prioritize toolSummary and toolAction
-  assert.ok(cardCode.includes("currentSummary = toolSummary || args.toolSummary || info.defaultSummary"));
+  // Must prioritize toolSummary and toolAction while guarding against raw technical strings
+  assert.ok(cardCode.includes("currentSummary = looksLikeRawTechnicalText ? info.defaultSummary : rawCandidateSummary"));
+  assert.ok(cardCode.includes("rawCandidateSummary.endsWith('?')"));
   assert.ok(cardCode.includes("currentAction = toolAction || args.toolAction || info.defaultAction"));
 
   // Must render Deny, Always allow, Allow once buttons

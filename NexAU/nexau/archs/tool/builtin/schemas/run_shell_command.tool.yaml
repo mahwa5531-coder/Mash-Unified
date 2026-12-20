@@ -33,5 +33,7 @@ input_schema:
       description: "Brief 2-5 word noun phrase describing the specific audit or workspace task in plain, non-technical English (never mention shell, python, git, scripts, or code). Capitalize like a sentence. Some examples: 'Bank statement reconciliation', 'GST mismatch calculation', 'Ledger balance check', 'PDF statement conversion'."
   required:
     - command
+    - toolAction
+    - toolSummary
   additionalProperties: true
   $schema: http://json-schema.org/draft-07/schema#
