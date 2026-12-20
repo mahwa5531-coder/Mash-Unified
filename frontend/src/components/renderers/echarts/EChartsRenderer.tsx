@@ -92,7 +92,8 @@ export function computeResponsiveHeight(
     return Math.round(Math.max(215, Math.min(baseHeight, widthPx * 0.76)));
   }
   if (isViewer) {
-    return Math.round(Math.min(500, Math.max(baseHeight, widthPx * 0.56)));
+    // Keep right-sidebar chart compact enough to fit cleanly without scrolling on laptop viewports
+    return Math.round(Math.min(380, Math.max(240, widthPx * 0.56)));
   }
   return baseHeight;
 }
@@ -282,7 +283,7 @@ export const EChartsRenderer = memo(function EChartsRenderer({
   }, [spec]);
 
   const parsed = useMemo(
-    () => (isStreaming ? null : sanitizeChartOption(spec, { decal, isDark, interactiveZoom: isViewer, variant })),
+    () => (isStreaming ? null : sanitizeChartOption(spec, { decal, isDark, interactiveZoom: false, variant })),
     [spec, isStreaming, decal, isDark, isViewer, variant, retryNonce]
   );
 
@@ -394,7 +395,11 @@ export const EChartsRenderer = memo(function EChartsRenderer({
           </div>
         </div>
 
-        <div className="px-2 py-2">
+        <div
+          className={cn("px-2 py-2", isViewer && "cursor-zoom-in")}
+          onClick={isViewer ? () => setIsModalOpen(true) : undefined}
+          title={isViewer ? "Click to enlarge chart" : undefined}
+        >
           <EChartsSurface
             option={parsed.option}
             baseHeight={parsed.heightPx}

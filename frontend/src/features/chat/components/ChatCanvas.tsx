@@ -166,6 +166,8 @@ export default function ChatCanvas({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [firstItemIndex, setFirstItemIndex] = useState(100_000);
   const [hitBottom, setHitBottom] = useState(true);
+  // Synchronous latch prevents Virtuoso/atBottomStateChange from snapping back while streaming after user scrolls up
+  const userScrolledUpRef = useRef(false);
 
   const {
     chatMessages,
@@ -208,6 +210,7 @@ export default function ChatCanvas({
 
   // Reset state when session changes
   useEffect(() => {
+    userScrolledUpRef.current = false;
     setFirstItemIndex(100_000);
     setShowQuotaBanner(false);
     setShowInvalidMediaBanner(false);
@@ -218,6 +221,7 @@ export default function ChatCanvas({
   }, [retry]);
 
   const scrollDomToBottom = useCallback(() => {
+    userScrolledUpRef.current = false;
     setHitBottom(true);
     virtuosoRef.current?.scrollToIndex({
       index: turns.length - 1,
@@ -226,15 +230,17 @@ export default function ChatCanvas({
     });
   }, [turns.length, isStreaming]);
 
-  // Immediate wheel & touch intent detection (inspired by assistant-ui useThreadViewportAutoScroll)
-  // When the user scrolls upwards, immediately disconnect auto-follow to prevent
-  // Virtuoso from snapping back down on streaming token flushes or tool renders.
+  // Immediate wheel & touch intent detection (inspired by assistant-ui / deepseek-harness tail follow)
+  // When the user scrolls upwards, synchronously detach auto-follow so streaming flushes never drag back down.
   const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
     // Deadband filter: ignore micro-drift (< 2px) to prevent precision trackpad false-disconnects
     if (e.deltaY < -2) {
+      userScrolledUpRef.current = true;
       setHitBottom(false);
+    } else if (e.deltaY > 2 && hitBottom) {
+      userScrolledUpRef.current = false;
     }
-  }, []);
+  }, [hitBottom]);
 
   const touchStartYRef = useRef(0);
   const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
@@ -245,6 +251,7 @@ export default function ChatCanvas({
     const currentY = e.touches[0]?.clientY || 0;
     if (currentY > touchStartYRef.current + 6) {
       // Finger pulled downwards, which scrolls content upwards away from bottom
+      userScrolledUpRef.current = true;
       setHitBottom(false);
     }
   }, []);
@@ -372,10 +379,16 @@ export default function ChatCanvas({
           data={turns}
           firstItemIndex={firstItemIndex}
           initialTopMostItemIndex={Math.max(0, turns.length - 1)}
-          followOutput={(isAtBottom) => (isAtBottom && hitBottom ? 'auto' : false)}
+          followOutput={(isAtBottom) => (!userScrolledUpRef.current && isAtBottom && hitBottom ? 'auto' : false)}
           startReached={isStreaming ? undefined : handleLoadEarlier}
           computeItemKey={(_, turn) => turn.id || String(turn.flatIdx)}
-          atBottomStateChange={setHitBottom}
+          atBottomStateChange={(atBottom) => {
+            if (!atBottom) {
+              setHitBottom(false);
+            } else if (!userScrolledUpRef.current) {
+              setHitBottom(true);
+            }
+          }}
           atBottomThreshold={15}
           increaseViewportBy={{ top: 1200, bottom: 1200 }}
           minOverscanItemCount={{ top: 1, bottom: 1 }}

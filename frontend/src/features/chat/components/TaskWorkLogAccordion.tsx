@@ -86,10 +86,12 @@ export default function TaskWorkLogAccordion({
     wasStreamingRef.current = isStreaming;
   }, [isStreaming, id, expandedCmds, expandedThoughts, expandedGroups]);
 
-  const toggleCluster = () => {
+  const toggleCluster = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    const btn = e?.currentTarget;
     setClusterOpen((prev) => {
       const next = !prev;
       if (id) recordAccordionExpanded(id, next);
+      if (!next && btn) requestAnimationFrame(() => btn.scrollIntoView({ block: 'nearest' }));
       return next;
     });
   };
@@ -290,7 +292,14 @@ export default function TaskWorkLogAccordion({
                 <button
                   type="button"
                   aria-expanded={streamEarlierOpen}
-                  onClick={() => setStreamEarlierOpen((v) => !v)}
+                  onClick={(e) => {
+                    const btn = e.currentTarget;
+                    setStreamEarlierOpen((v) => {
+                      const next = !v;
+                      if (!next) requestAnimationFrame(() => btn.scrollIntoView({ block: 'nearest' }));
+                      return next;
+                    });
+                  }}
                   className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-normal py-0.5 px-1 -mx-1 rounded-md hover:bg-muted/50 transition-all cursor-pointer select-none w-fit group"
                 >
                   <span className="font-sans">
