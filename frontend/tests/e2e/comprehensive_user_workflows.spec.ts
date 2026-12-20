@@ -459,8 +459,10 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await expect(page.locator('svg text', { hasText: 'Cash $1000' })).toBeVisible();
 
     // 2b. Live ECharts block inside transcript renders header + Canvas without fallback
+    const echartsCard = page.locator('[data-echarts-card="true"]');
+    await echartsCard.scrollIntoViewIfNeeded();
     await expect(page.getByText('Cash Flow Variance')).toBeVisible();
-    await expect(page.locator('[data-echarts-card="true"] canvas')).toBeVisible();
+    await expect(echartsCard.locator('canvas')).toBeVisible();
 
     // 3. Thinking-only turn opens straight into thought body with single toggle (no nested "Thought" button)
     const thoughtToggle = page.getByRole('button', { name: /^Thought/i }).first();
@@ -476,8 +478,8 @@ test.describe('MASH Desktop E2E Workflow Matrix', () => {
     await expect(page.getByText(/grep -q tax ledger\.csv/)).toBeVisible();
     await expect(page.getByText(/^Failed$/i)).toHaveCount(0);
 
-    // 5. Scrolling up inside Virtuoso reveals right-docked ScrollToBottomButton
-    const scroller = page.locator('[data-virtuoso-scroller="true"]').first();
+    // 5. Scrolling up inside chat scroller reveals right-docked ScrollToBottomButton
+    const scroller = page.locator('[data-chat-scroller="true"]').first();
     await scroller.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
     const scrollBtn = page.getByRole('button', { name: 'Scroll to bottom' });
     await expect(scrollBtn).toBeVisible({ timeout: 5000 });

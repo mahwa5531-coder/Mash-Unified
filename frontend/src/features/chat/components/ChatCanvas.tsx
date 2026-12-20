@@ -382,6 +382,7 @@ export default function ChatCanvas({
         <div
           key={sessionId || 'default_session'}
           ref={chatScrollContainerRef}
+          data-chat-scroller="true"
           onScroll={handleScroll}
           style={{ overflowX: 'hidden', overflowAnchor: followTailActive ? 'none' : 'auto' }}
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar relative bg-[var(--bg-app)]"
