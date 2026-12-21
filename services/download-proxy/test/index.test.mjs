@@ -14,232 +14,85 @@ afterEach(() => {
   }
 });
 
-function makeReleasePayload(assets = []) {
-  return {
-    tag_name: "v0.1.0",
-    assets,
-  };
-}
+const SAMPLE_YML = "version: 0.1.0\npath: LedgerVouch-Setup-0.1.0.exe\n";
 
-const SAMPLE_ASSETS = [
-  {
-    name: "LedgerVouch-Setup-0.1.0.exe",
-    url: "https://api.github.com/repos/mahwa5531-coder/Mash-Unified/releases/assets/101",
-  },
-  {
-    name: "LedgerVouch-Setup-0.1.0.exe.blockmap",
-    url: "https://api.github.com/repos/mahwa5531-coder/Mash-Unified/releases/assets/102",
-  },
-  {
-    name: "latest.yml",
-    url: "https://api.github.com/repos/mahwa5531-coder/Mash-Unified/releases/assets/103",
-  },
-];
-
-describe("download-proxy Cloudflare Worker", () => {
-  it("works without GITHUB_TOKEN for public release repos and retries anonymously on 401", async () => {
-    const authHeaders = [];
-    globalThis.fetch = async (url, init) => {
-      authHeaders.push(init?.headers?.Authorization || null);
-      if (init?.headers?.Authorization) {
-        return new Response("Bad credentials", { status: 401 });
-      }
-      if (String(url).endsWith("/releases/latest")) {
-        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-      }
-      if (String(url).endsWith("/assets/103")) {
-        return new Response("version: 0.1.0\n", { status: 200 });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    const res = await worker.fetch(
-      new Request("https://download.ledgervouch.com/latest.yml"),
-      { GITHUB_REPO: "mahwa5531-coder/ledgervouch-releases", GITHUB_TOKEN: "expired-token" }
-    );
-    assert.equal(res.status, 200);
-    assert.equal(await res.text(), "version: 0.1.0\n");
-    assert.deepEqual(authHeaders, ["Bearer expired-token", null, "Bearer expired-token", null]);
-  });
-
-  it("does not fall back to mash-website when primary GITHUB_REPO returns 404", async () => {
-    const requestedUrls = [];
+describe("download-proxy Cloudflare Worker (zero-rate-limit web CDN)", () => {
+  it("serves latest.yml directly from releases/latest/download without api.github.com", async () => {
+    const requested = [];
     globalThis.fetch = async (url) => {
-      requestedUrls.push(String(url));
-      return new Response("Not Found", { status: 404 });
-    };
-
-    const res = await worker.fetch(
-      new Request("https://download.ledgervouch.com/download"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
-    );
-
-    assert.equal(res.status, 404);
-    assert.equal(requestedUrls.length, 1);
-    assert.match(requestedUrls[0], /Mash-Unified\/releases\/latest/);
-  });
-
-  it("serves latest.yml with YAML content-type, cache, and CORS headers", async () => {
-    const yamlBody = "version: 0.1.0\npath: LedgerVouch-Setup-0.1.0.exe\n";
-    globalThis.fetch = async (url, init) => {
-      if (String(url).endsWith("/releases/latest")) {
-        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-      }
-      if (String(url).endsWith("/assets/103")) {
-        assert.equal(init.headers.Accept, "application/octet-stream");
-        assert.equal(init.redirect, "follow");
-        return new Response(yamlBody, { status: 200 });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
+      requested.push(String(url));
+      return new Response(SAMPLE_YML, { status: 200 });
     };
 
     const res = await worker.fetch(
       new Request("https://download.ledgervouch.com/latest.yml"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
+      { GITHUB_REPO: "mahwa5531-coder/ledgervouch-releases" }
     );
 
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Content-Type"), "text/yaml; charset=utf-8");
     assert.equal(res.headers.get("Cache-Control"), "public, max-age=60");
     assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
-    assert.equal(await res.text(), yamlBody);
+    assert.equal(await res.text(), SAMPLE_YML);
+    assert.equal(requested[0], "https://github.com/mahwa5531-coder/ledgervouch-releases/releases/latest/download/latest.yml");
   });
 
-  it("returns 404 when latest.yml is missing from release assets", async () => {
-    globalThis.fetch = async () =>
-      Response.json(makeReleasePayload([SAMPLE_ASSETS[0]]));
-
-    const res = await worker.fetch(
-      new Request("https://download.ledgervouch.com/latest.yml"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
-    );
-
-    assert.equal(res.status, 404);
-    assert.match(await res.text(), /latest\.yml not found/);
-  });
-
-  for (const path of ["/", "/download", "/latest", "/LedgerVouch-Setup-0.1.0.exe"]) {
-    it(`redirects ${path} to the presigned .exe URL`, async () => {
-      globalThis.fetch = async (url, init) => {
-        if (String(url).endsWith("/releases/latest")) {
-          return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-        }
-        if (String(url).endsWith("/assets/101")) {
-          assert.equal(init.redirect, "manual");
-          assert.equal(init.headers.Accept, "application/octet-stream");
-          return new Response(null, {
-            status: 302,
-            headers: { Location: "https://objects.githubusercontent.com/exe-url" },
-          });
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      };
-
+  for (const path of ["/", "/download", "/latest"]) {
+    it(`redirects ${path} to the versioned installer listed in latest.yml`, async () => {
+      globalThis.fetch = async () => new Response(SAMPLE_YML, { status: 200 });
       const res = await worker.fetch(
         new Request(`https://download.ledgervouch.com${path}`),
-        { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
+        { GITHUB_REPO: "mahwa5531-coder/ledgervouch-releases" }
       );
-
       assert.equal(res.status, 302);
-      assert.equal(res.headers.get("Location"), "https://objects.githubusercontent.com/exe-url");
+      assert.equal(
+        res.headers.get("Location"),
+        "https://github.com/mahwa5531-coder/ledgervouch-releases/releases/latest/download/LedgerVouch-Setup-0.1.0.exe"
+      );
     });
   }
 
-  it("redirects exact non-exe asset filenames such as .blockmap", async () => {
-    globalThis.fetch = async (url) => {
-      if (String(url).endsWith("/releases/latest")) {
-        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-      }
-      if (String(url).endsWith("/assets/102")) {
-        return new Response(null, {
-          status: 302,
-          headers: { Location: "https://objects.githubusercontent.com/blockmap-url" },
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
+  it("redirects named assets directly without fetching latest.yml", async () => {
+    let called = false;
+    globalThis.fetch = async () => { called = true; return new Response("", { status: 500 }); };
     const res = await worker.fetch(
       new Request("https://download.ledgervouch.com/LedgerVouch-Setup-0.1.0.exe.blockmap"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
+      { GITHUB_REPO: "mahwa5531-coder/ledgervouch-releases" }
     );
-
+    assert.equal(called, false);
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get("Location"), "https://objects.githubusercontent.com/blockmap-url");
-  });
-
-  it("returns 404 with available assets when requested file does not exist", async () => {
-    globalThis.fetch = async () => Response.json(makeReleasePayload(SAMPLE_ASSETS));
-
-    const res = await worker.fetch(
-      new Request("https://download.ledgervouch.com/missing.zip"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
+    assert.equal(
+      res.headers.get("Location"),
+      "https://github.com/mahwa5531-coder/ledgervouch-releases/releases/latest/download/LedgerVouch-Setup-0.1.0.exe.blockmap"
     );
-
-    assert.equal(res.status, 404);
-    const body = await res.text();
-    assert.match(body, /Asset not found/);
-    assert.match(body, /LedgerVouch-Setup-0\.1\.0\.exe/);
   });
 
-  it("returns 502 when GitHub asset response lacks a Location header", async () => {
-    globalThis.fetch = async (url) => {
-      if (String(url).endsWith("/releases/latest")) {
-        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-      }
-      return new Response("Forbidden", { status: 403 });
-    };
+  it("returns 502 on upstream non-404 errors and 404 when latest.yml is missing", async () => {
+    globalThis.fetch = async () => new Response("error", { status: 503 });
+    const r502 = await worker.fetch(new Request("https://download.ledgervouch.com/latest.yml"), {});
+    assert.equal(r502.status, 502);
 
-    const res = await worker.fetch(
-      new Request("https://download.ledgervouch.com/download"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
-    );
-
-    assert.equal(res.status, 502);
-    assert.match(await res.text(), /Unable to retrieve download location/);
+    globalThis.fetch = async () => new Response("not found", { status: 404 });
+    const r404 = await worker.fetch(new Request("https://download.ledgervouch.com/latest.yml"), {});
+    assert.equal(r404.status, 404);
   });
 
-  it("caches GitHub releases/latest metadata in caches.default for 60s", async () => {
+  it("caches latest.yml in caches.default for 60s", async () => {
     const store = new Map();
-    let releaseApiCalls = 0;
-
     globalThis.caches = {
       default: {
-        async match(req) {
-          const hit = store.get(req.url);
-          return hit ? hit.clone() : undefined;
-        },
-        async put(req, res) {
-          store.set(req.url, res.clone());
-        },
+        match: async (k) => store.get(k.url)?.clone(),
+        put: async (k, v) => { store.set(k.url, v.clone()); },
       },
     };
-
-    globalThis.fetch = async (url) => {
-      if (String(url).endsWith("/releases/latest")) {
-        releaseApiCalls += 1;
-        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
-      }
-      if (String(url).endsWith("/assets/101")) {
-        return new Response(null, {
-          status: 302,
-          headers: { Location: "https://objects.githubusercontent.com/cached-exe" },
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
+    let fetchCount = 0;
+    globalThis.fetch = async () => {
+      fetchCount++;
+      return new Response(SAMPLE_YML, { status: 200 });
     };
 
-    const first = await worker.fetch(
-      new Request("https://download.ledgervouch.com/download"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
-    );
-    const second = await worker.fetch(
-      new Request("https://download.ledgervouch.com/download"),
-      { GITHUB_REPO: "mahwa5531-coder/Mash-Unified", GITHUB_TOKEN: "test-token" }
-    );
-
-    assert.equal(first.status, 302);
-    assert.equal(second.status, 302);
-    assert.equal(releaseApiCalls, 1);
+    await worker.fetch(new Request("https://download.ledgervouch.com/latest.yml"), {});
+    await worker.fetch(new Request("https://download.ledgervouch.com/download"), {});
+    assert.equal(fetchCount, 1);
   });
 });
