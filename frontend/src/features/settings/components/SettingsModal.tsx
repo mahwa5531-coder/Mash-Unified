@@ -4,9 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Palette, Activity, User } from 'lucide-react';
 import { fetchAuthMe, getCachedSiteUrls, getSiteUrls, logoutUser, syncAuthUsage, AuthUser } from '@/services/auth';
-import { ThemeMode } from '../types';
 import { SignOutConfirmDialog } from './SignOutConfirmDialog';
-import { SettingsAppearanceTab } from './SettingsAppearanceTab';
+import { SettingsAppearanceTab, type ThemeMode } from './SettingsAppearanceTab';
 import { SettingsUsageTab } from './SettingsUsageTab';
 import { SettingsAccountTab } from './SettingsAccountTab';
 

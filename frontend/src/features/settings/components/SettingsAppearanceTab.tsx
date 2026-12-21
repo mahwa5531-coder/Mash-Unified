@@ -2,7 +2,8 @@
 
 import React from 'react';
 import { Sun, Moon, Monitor } from 'lucide-react';
-import { ThemeMode } from '../types';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 interface SettingsAppearanceTabProps {
   themeMode: ThemeMode;

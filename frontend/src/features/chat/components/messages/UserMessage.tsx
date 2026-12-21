@@ -106,7 +106,7 @@ const UserMessage = memo(function UserMessage({
         </div>
       )}
 
-      {/* 1. User Message Bubble (100% full width, pure prompt text) */}
+      {/* 1. User Message Bubble (compact, right-aligned, hugs short prompts) */}
       <div 
         role={isOverflowing ? "button" : undefined}
         tabIndex={isOverflowing ? 0 : undefined}
@@ -119,12 +119,12 @@ const UserMessage = memo(function UserMessage({
         }}
         title={isOverflowing ? (isExpanded ? "Click to collapse" : "Click to expand") : undefined}
         className={cn(
-          "w-full bg-[#f4f4f6] dark:bg-[#18181b]/90 hover:bg-[#eaecee] dark:hover:bg-[#1f1f23] rounded-2xl px-4 py-2.5 text-[13.5px] text-zinc-900 dark:text-zinc-100 border border-zinc-200/70 dark:border-white/[0.06] shadow-xs transition-colors flex items-start gap-3",
+          "w-fit max-w-[min(78%,540px)] bg-[#f4f4f6] dark:bg-[#18181b]/90 hover:bg-[#eaecee] dark:hover:bg-[#1f1f23] rounded-2xl px-4 py-2 text-[13.5px] text-zinc-900 dark:text-zinc-100 border border-zinc-200/70 dark:border-white/[0.06] shadow-xs transition-colors flex items-start gap-3",
           isOverflowing && "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
         )}
       >
-        {/* Content Body - Full Width */}
-        <div className="flex-1 min-w-0">
+        {/* Content Body */}
+        <div className="min-w-0">
 
           {cleanText ? (
             cleanText.includes('> [!') || cleanText.includes('```') || /\[[^\]]+\]\([^)]+\)/.test(cleanText) ? (
@@ -183,7 +183,7 @@ const UserMessage = memo(function UserMessage({
           >
             <Undo2 size={12} />
           </button>
-          <div className="absolute bottom-full mb-1.5 right-0 hidden group-hover/undo:block bg-zinc-900 dark:bg-[#1a1a1a] text-zinc-100 dark:text-zinc-200 text-[11px] px-2 py-0.5 rounded border border-zinc-800 dark:border-[#333] shadow-lg pointer-events-none whitespace-nowrap z-30 font-sans">
+          <div className="absolute top-full mt-1.5 right-0 hidden group-hover/undo:block bg-zinc-900 dark:bg-[#1a1a1a] text-zinc-100 dark:text-zinc-200 text-[11px] px-2 py-0.5 rounded border border-zinc-800 dark:border-[#333] shadow-lg pointer-events-none whitespace-nowrap z-30 font-sans">
             Undo changes up to this point
           </div>
         </div>

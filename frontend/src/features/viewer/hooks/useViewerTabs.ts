@@ -14,7 +14,8 @@ import {
 import { deletedSessionIds } from '@/services/sessions';
 import { fetchTaskLog } from '@/services/tasks';
 import { normalizePath } from '@/utils/normalizePath';
-import { UNSUPPORTED_DOC_REGEX } from '../utils/artifactPresentation';
+
+const UNSUPPORTED_DOC_REGEX = /\.(docx|doc|pptx|ppt|zip|tar|gz|7z|rar|exe|bin|iso|dmg|dll|so|dylib|db|sqlite|sqlite3)$/i;
 
 export function isFileLoadError(content?: string): boolean {
   if (!content) return false;

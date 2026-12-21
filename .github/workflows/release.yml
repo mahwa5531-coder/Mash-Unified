@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build-and-release-windows:
     name: Build & Package Windows Executable (.exe)
-    runs-on: windows-latest
+    runs-on: windows-2022
     permissions:
       contents: write
     steps:
@@ -80,8 +80,16 @@ jobs:
         run: |
           $setupExe = (Get-ChildItem "dist/release/LedgerVouch-Setup-*.exe" | Select-Object -First 1).FullName
           if (-not $setupExe) { throw "LedgerVouch-Setup installer not found in dist/release/" }
-          $installProc = Start-Process -FilePath $setupExe -ArgumentList "/S" -Wait -PassThru
-          if ($installProc.ExitCode -ne 0) { throw "NSIS installer failed with exit code $($installProc.ExitCode)" }
+          # Retry once after brief settle: Defender occasionally locks NSIS temp System.dll (0xC0000005)
+          $installExit = -1
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $installProc = Start-Process -FilePath $setupExe -ArgumentList "/S" -Wait -PassThru
+            $installExit = $installProc.ExitCode
+            if ($installExit -eq 0) { break }
+            Write-Warning "NSIS silent install attempt $attempt exited with $installExit; retrying after 3s..."
+            Start-Sleep -Seconds 3
+          }
+          if ($installExit -ne 0) { throw "NSIS installer failed with exit code $installExit" }
           $installDir = Join-Path $env:LOCALAPPDATA "Programs\ledgervouch"
           $installedExe = Join-Path $installDir "LedgerVouch.exe"
           if (-not (Test-Path $installedExe)) { throw "Installed executable missing at $installedExe" }
