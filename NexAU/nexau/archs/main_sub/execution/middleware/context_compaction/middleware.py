@@ -627,26 +627,30 @@ class ContextCompactionMiddleware(Middleware):
             )
             raise
 
-        # RFC-0021:
         after_tokens = self._estimate_tokens(compacted_messages, tools=hook_input.tools)
-        compacted_messages = self._maybe_archive_compaction(
-            agent_state=hook_input.agent_state,
-            messages_before=messages,
-            messages_after=compacted_messages,
-            tokens_before=current_tokens,
-            tokens_after=after_tokens,
-            trigger_reason=trigger_reason,
-            strategy_name=self.compaction_strategy.name,
-        )
 
-        # R-1 Shrink guard: when token counts are available, require real token reduction
-        # (fewer messages can still mean more tokens). Fall back to message count only if tokens are unavailable.
+        # R-1 Shrink guard BEFORE archive write: rejected compactions never write an archive round.
         has_shrunk = self._has_meaningful_reduction(
             original_count,
             len(compacted_messages),
             current_tokens,
             after_tokens,
         )
+        if has_shrunk:
+            # RFC-0021: archive only accepted compactions, and drop hint if it would erase token savings.
+            archived_messages = self._maybe_archive_compaction(
+                agent_state=hook_input.agent_state,
+                messages_before=messages,
+                messages_after=compacted_messages,
+                tokens_before=current_tokens,
+                tokens_after=after_tokens,
+                trigger_reason=trigger_reason,
+                strategy_name=self.compaction_strategy.name,
+            )
+            archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
+            if self._has_meaningful_reduction(original_count, len(archived_messages), current_tokens, archived_tokens):
+                compacted_messages = archived_messages
+                after_tokens = archived_tokens
         if not has_shrunk:
             logger.info(
                 "[ContextCompactionMiddleware] Pre-call compaction produced no shrinkable savings (%d messages, %s -> %s tokens), skipping ReplaceEvent",
@@ -981,27 +985,31 @@ class ContextCompactionMiddleware(Middleware):
             )
             raise
         compacted_tokens = self._estimate_tokens(compacted_messages)
-
-        # RFC-0021:
-        compacted_messages = self._maybe_archive_compaction(
-            agent_state=hook_input.agent_state,
-            messages_before=messages,
-            messages_after=compacted_messages,
-            tokens_before=current_tokens,
-            tokens_after=compacted_tokens,
-            trigger_reason=trigger_reason,
-            strategy_name=self.compaction_strategy.name,
-        )
         compacted_message_count = len(compacted_messages)
 
-        # R-1 Shrink guard: when token counts are available, require real token reduction
-        # (fewer messages can still mean more tokens). Fall back to message count only if tokens are unavailable.
+        # R-1 Shrink guard BEFORE archive write: rejected compactions never write an archive round.
         has_shrunk = self._has_meaningful_reduction(
             original_message_count,
             compacted_message_count,
             current_tokens,
             compacted_tokens,
         )
+        if has_shrunk:
+            # RFC-0021: archive only accepted compactions, and drop hint if it would erase token savings.
+            archived_messages = self._maybe_archive_compaction(
+                agent_state=hook_input.agent_state,
+                messages_before=messages,
+                messages_after=compacted_messages,
+                tokens_before=current_tokens,
+                tokens_after=compacted_tokens,
+                trigger_reason=trigger_reason,
+                strategy_name=self.compaction_strategy.name,
+            )
+            archived_tokens = self._estimate_tokens(archived_messages)
+            if self._has_meaningful_reduction(original_message_count, len(archived_messages), current_tokens, archived_tokens):
+                compacted_messages = archived_messages
+                compacted_tokens = archived_tokens
+                compacted_message_count = len(compacted_messages)
         if not has_shrunk:
             logger.info(
                 "[ContextCompactionMiddleware] Post-call compaction produced no shrinkable savings (%d messages, %s -> %s tokens), skipping ReplaceEvent",

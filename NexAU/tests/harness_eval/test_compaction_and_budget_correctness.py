@@ -166,3 +166,42 @@ def test_chat_session_prep_syncs_model_max_output_tokens() -> None:
     assert 'synced_out = (spec or {}).get("max_output_tokens") or runtime.get("max_output_tokens")' in src
     assert "if model_changed or target_max_tokens is not None:" in src
     assert "new_llm.max_tokens = target_max_tokens" in src
+
+
+def test_empty_summary_raises_sync_and_async(tmp_path: Path) -> None:
+    strategy = _make_strategy(tmp_path)
+    fake_resp = MagicMock()
+    fake_resp.content = "   "
+    fake_caller = MagicMock()
+    fake_caller.call_llm.return_value = fake_resp
+    fake_caller.call_llm_async = AsyncMock(return_value=fake_resp)
+    strategy._ensure_llm_caller = MagicMock(return_value=fake_caller)  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="empty summary"):
+        strategy._generate_summary([Message.user("hi")])
+    with pytest.raises(RuntimeError, match="empty summary"):
+        asyncio.run(strategy._generate_summary_async([Message.user("hi")]))
+
+
+def test_middleware_drops_archive_hint_when_hint_erases_token_savings() -> None:
+    mw = ContextCompactionMiddleware(
+        max_context_tokens=100,
+        auto_compact=True,
+        compaction_strategy="llm_summary",
+        keep_iterations=1,
+    )
+    orig = [Message.user("x" * 200), Message.assistant("y" * 200)]
+    compact_only = [Message.user("short summary")]
+    bloated_with_hint = [Message.user("short summary " + ("hint " * 150))]
+
+    mw._compact_messages = MagicMock(return_value=compact_only)  # type: ignore[method-assign]
+    mw._maybe_archive_compaction = MagicMock(return_value=bloated_with_hint)  # type: ignore[method-assign]
+    mw.trigger_strategy = MagicMock()
+    mw.trigger_strategy.should_compact.return_value = (True, "over threshold")
+
+    from nexau.archs.main_sub.execution.hooks import BeforeModelHookInput
+
+    hook_input = BeforeModelHookInput(agent_state=MagicMock(), max_iterations=10, current_iteration=1, messages=orig)
+    result = mw.before_model(hook_input)
+    assert result.messages == compact_only
+    assert result.history_event is not None

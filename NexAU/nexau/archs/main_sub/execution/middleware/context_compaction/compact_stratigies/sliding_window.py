@@ -464,6 +464,8 @@ class SlidingWindowCompaction:
             tool_call_mode="structured",
         )
         summary = (model_response.content or "").strip() if model_response else ""
+        if not summary:
+            raise RuntimeError("Async summary LLM returned an empty summary")
         logger.info("[SlidingWindowCompaction] Async LLM summary generated successfully")
         return summary
 
@@ -791,5 +793,7 @@ class SlidingWindowCompaction:
             tool_call_mode="structured",
         )
         summary = (model_response.content or "").strip() if model_response else ""
+        if not summary:
+            raise RuntimeError("Summary LLM returned an empty summary")
         logger.info("[SlidingWindowCompaction] LLM summary generated successfully")
         return summary
