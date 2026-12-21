@@ -37,10 +37,29 @@ const SAMPLE_ASSETS = [
 ];
 
 describe("download-proxy Cloudflare Worker", () => {
-  it("returns 500 when GITHUB_TOKEN is missing", async () => {
-    const res = await worker.fetch(new Request("https://download.ledgervouch.com/"), {});
-    assert.equal(res.status, 500);
-    assert.match(await res.text(), /GITHUB_TOKEN/);
+  it("works without GITHUB_TOKEN for public release repos and retries anonymously on 401", async () => {
+    const authHeaders = [];
+    globalThis.fetch = async (url, init) => {
+      authHeaders.push(init?.headers?.Authorization || null);
+      if (init?.headers?.Authorization) {
+        return new Response("Bad credentials", { status: 401 });
+      }
+      if (String(url).endsWith("/releases/latest")) {
+        return Response.json(makeReleasePayload(SAMPLE_ASSETS));
+      }
+      if (String(url).endsWith("/assets/103")) {
+        return new Response("version: 0.1.0\n", { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const res = await worker.fetch(
+      new Request("https://download.ledgervouch.com/latest.yml"),
+      { GITHUB_REPO: "mahwa5531-coder/ledgervouch-releases", GITHUB_TOKEN: "expired-token" }
+    );
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "version: 0.1.0\n");
+    assert.deepEqual(authHeaders, ["Bearer expired-token", null, "Bearer expired-token", null]);
   });
 
   it("does not fall back to mash-website when primary GITHUB_REPO returns 404", async () => {
