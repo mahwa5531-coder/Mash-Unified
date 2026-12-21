@@ -31,15 +31,17 @@ function registerIpcHandlers({
   terminateConnector,
 }) {
   ipcMain.on('mash-get-api-url', (event) => {
-    event.returnValue = getAssignedApiUrl();
+    event.returnValue = isTrustedMainFrame(event, getMainWindow) ? getAssignedApiUrl() : null;
   });
 
   ipcMain.on('mash-get-backend-status', (event) => {
-    event.returnValue = getBackendStatus ? getBackendStatus() : { status: 'ready', port: 8000 };
+    event.returnValue = isTrustedMainFrame(event, getMainWindow)
+      ? (getBackendStatus ? getBackendStatus() : { status: 'ready', port: 8000 })
+      : null;
   });
 
   ipcMain.on('mash-get-version', (event) => {
-    event.returnValue = app.getVersion();
+    event.returnValue = isTrustedMainFrame(event, getMainWindow) ? app.getVersion() : null;
   });
 
   ipcMain.handle('mash-select-folder', async (event) => {
@@ -57,15 +59,17 @@ function registerIpcHandlers({
 
   ipcMain.on('window-is-maximized', (event) => {
     const win = getMainWindow();
-    event.returnValue = win ? win.isMaximized() : false;
+    event.returnValue = isTrustedMainFrame(event, getMainWindow) && win ? win.isMaximized() : false;
   });
 
-  ipcMain.on('window-minimize', () => {
+  ipcMain.on('window-minimize', (event) => {
+    if (!isTrustedMainFrame(event, getMainWindow)) return;
     const win = getMainWindow();
     if (win) win.minimize();
   });
 
-  ipcMain.on('window-maximize', () => {
+  ipcMain.on('window-maximize', (event) => {
+    if (!isTrustedMainFrame(event, getMainWindow)) return;
     const win = getMainWindow();
     if (!win) return;
     if (win.isMaximized()) {
@@ -75,7 +79,8 @@ function registerIpcHandlers({
     }
   });
 
-  ipcMain.on('window-close', () => {
+  ipcMain.on('window-close', (event) => {
+    if (!isTrustedMainFrame(event, getMainWindow)) return;
     const win = getMainWindow();
     if (win) win.close();
   });

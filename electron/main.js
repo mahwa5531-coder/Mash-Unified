@@ -106,7 +106,7 @@ function handleIncomingDeepLink(rawUrl) {
   if (!rawUrl || !rawUrl.startsWith('ledgervouch://')) return;
   if (rawUrl.startsWith('ledgervouch://payment/')) {
     // Zero-trust wake-up signal: never trust plan query params; renderer re-fetches /api/auth/me?fresh=true
-    sendToMainWindow('mash-plan-refresh', {});
+    notifyMainWindow('mash-plan-refresh', {});
     return;
   }
   forwardDeepLinkToConnector(rawUrl);
