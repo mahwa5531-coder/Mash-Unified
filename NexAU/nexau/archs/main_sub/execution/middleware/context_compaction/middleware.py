@@ -578,7 +578,7 @@ class ContextCompactionMiddleware(Middleware):
             return HookResult.no_changes()
 
         messages = hook_input.messages
-        current_tokens = self._estimate_tokens(messages)
+        current_tokens = self._estimate_tokens(messages, tools=hook_input.tools)
         if current_tokens is None:
             return HookResult.no_changes()
 
@@ -628,7 +628,7 @@ class ContextCompactionMiddleware(Middleware):
             raise
 
         # RFC-0021:
-        after_tokens = self._estimate_tokens(compacted_messages)
+        after_tokens = self._estimate_tokens(compacted_messages, tools=hook_input.tools)
         compacted_messages = self._maybe_archive_compaction(
             agent_state=hook_input.agent_state,
             messages_before=messages,
@@ -639,10 +639,13 @@ class ContextCompactionMiddleware(Middleware):
             strategy_name=self.compaction_strategy.name,
         )
 
-        # R-1 Shrink guard: If compaction produced no savings (byte-identical messages or zero token delta),
-        # skip ReplaceEvent and counter increment, but ALWAYS emit CompactionFinishedEvent so the UI clears its started pill.
-        has_shrunk = len(compacted_messages) < original_count or (
-            after_tokens is not None and current_tokens is not None and after_tokens < current_tokens
+        # R-1 Shrink guard: when token counts are available, require real token reduction
+        # (fewer messages can still mean more tokens). Fall back to message count only if tokens are unavailable.
+        has_shrunk = self._has_meaningful_reduction(
+            original_count,
+            len(compacted_messages),
+            current_tokens,
+            after_tokens,
         )
         if not has_shrunk:
             logger.info(
@@ -991,10 +994,13 @@ class ContextCompactionMiddleware(Middleware):
         )
         compacted_message_count = len(compacted_messages)
 
-        # R-1 Shrink guard: If compaction produced no savings (byte-identical messages or zero token delta),
-        # skip ReplaceEvent and counter increment, but ALWAYS emit CompactionFinishedEvent so the UI clears its started pill.
-        has_shrunk = compacted_message_count < original_message_count or (
-            compacted_tokens is not None and current_tokens is not None and compacted_tokens < current_tokens
+        # R-1 Shrink guard: when token counts are available, require real token reduction
+        # (fewer messages can still mean more tokens). Fall back to message count only if tokens are unavailable.
+        has_shrunk = self._has_meaningful_reduction(
+            original_message_count,
+            compacted_message_count,
+            current_tokens,
+            compacted_tokens,
         )
         if not has_shrunk:
             logger.info(
@@ -1057,6 +1063,17 @@ class ContextCompactionMiddleware(Middleware):
         )
 
         return HookResult.with_modifications(messages=compacted_messages, history_event=replace_event)
+
+    @staticmethod
+    def _has_meaningful_reduction(
+        original_count: int,
+        compacted_count: int,
+        tokens_before: int | None,
+        tokens_after: int | None,
+    ) -> bool:
+        if tokens_before is not None and tokens_after is not None:
+            return tokens_after < tokens_before
+        return compacted_count < original_count
 
     def _sync_strategy_global_storage(self, agent_state: Any | None) -> None:
         """Update the compaction strategy's global_storage from agent_state.

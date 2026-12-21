@@ -90,6 +90,7 @@ class BeforeModelHookInput:
     # MiddlewareManager HookResult.force_stop_reason
     # executor hook BREAK. None middleware.
     force_stop_reason: AgentStopReason | None = None
+    tools: Sequence[StructuredToolDefinitionLike] | None = None
 
 
 @dataclass

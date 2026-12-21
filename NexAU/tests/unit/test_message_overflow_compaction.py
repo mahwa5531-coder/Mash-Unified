@@ -86,9 +86,7 @@ def test_llm_summary_compacts_history_and_preserves_tool_pairs():
     )
     assert isinstance(mw.compaction_strategy, SlidingWindowCompaction)
     msgs = _build_tool_heavy_history(15)  # 61 messages
-    mw.compaction_strategy._summarize_with_llm = MagicMock(return_value="Summary of earlier batches.")
-    mw.compaction_strategy.llm_config = MagicMock()
-    mw.compaction_strategy.openai_client = MagicMock()
+    mw.compaction_strategy._generate_summary_safe = MagicMock(return_value="Summary of earlier batches.")
 
     compacted = mw.compaction_strategy.compact(msgs)
     assert len(compacted) < len(msgs)

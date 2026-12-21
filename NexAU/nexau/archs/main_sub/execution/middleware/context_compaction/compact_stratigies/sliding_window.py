@@ -274,35 +274,16 @@ class SlidingWindowCompaction:
             raise RuntimeError("SlidingWindowCompaction LLM caller initialization failed")
         return self._llm_caller
 
-    def compact(
+    def _prepare_compaction(
         self,
         messages: list[Message],
-    ) -> list[Message]:
-        """Compact messages by keeping recent iterations or user rounds.
-
-        Uses incremental summarization: each compaction only summarizes
-        the messages that have slid out of the window since last time.
-        Previous summaries are naturally included because they were injected
-        into a user message that is now part of the messages to compress.
-
-        For large inputs that exceed the summary LLM's context window,
-        falls back to chunked summarization (split → summarize each → merge).
-
-        If all summarization attempts fail, uses hard truncation as a last
-        resort to guarantee the output fits within context limits.
-        """
-        self._last_compact_used_fallback = False
-        logger.info(f"[SlidingWindowCompaction] Starting compaction on {len(messages)} messages")
-
+    ) -> tuple[list[Message], list[Message], list[list[Message]], list[list[Message]], str] | None:
         result: list[Message] = []
         start_idx = 0
-
-        # Keep system message if present
         if self.keep_system and messages and messages[0].role == Role.SYSTEM:
             result.append(messages[0])
             start_idx = 1
 
-        # Group messages based on keep_user_rounds or keep_iterations
         if self.keep_user_rounds > 0:
             groups = self._group_into_user_rounds(messages[start_idx:])
             keep_count = self.keep_user_rounds
@@ -312,89 +293,91 @@ class SlidingWindowCompaction:
             keep_count = self.keep_iterations
             group_name = "iterations"
         if len(groups) <= keep_count:
-            logger.info(f"[SlidingWindowCompaction] Skipping: {len(groups)} {group_name} <= {keep_count}")
-            return messages.copy()
+            return None
 
-        # Calculate how many groups to compress
         groups_to_compress = groups[:-keep_count]
         groups_to_keep = groups[-keep_count:]
-
-        # Collect all messages to compress (include system for context)
         all_compressed_messages: list[Message] = []
         if self.keep_system and messages and messages[0].role == Role.SYSTEM:
             all_compressed_messages.append(messages[0])
         for group_msgs in groups_to_compress:
             all_compressed_messages.extend(group_msgs)
+        return result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name
 
-        # Generate summary safely (handles oversized input)
-        summary = self._generate_summary_safe(all_compressed_messages)
-
-        # Inject summary into the first USER message of kept groups
+    def _finalize_compaction(
+        self,
+        messages: list[Message],
+        result: list[Message],
+        groups_to_compress: list[list[Message]],
+        groups_to_keep: list[list[Message]],
+        summary: str,
+        group_name: str,
+        label: str,
+    ) -> list[Message]:
+        if self._last_compact_used_fallback:
+            logger.warning(
+                "[SlidingWindowCompaction] %s failed; preserving original messages instead of committing lossy truncation",
+                label,
+            )
+            return messages.copy()
         self._inject_summary(result, groups_to_keep, summary)
         input_tokens = self.token_counter.count_tokens(messages)
         summary_tokens = self.token_counter.count_tokens(result)
+        if summary_tokens >= input_tokens:
+            logger.warning(
+                "[SlidingWindowCompaction] %s did not reduce tokens (%d -> %d); keeping original messages",
+                label,
+                input_tokens,
+                summary_tokens,
+            )
+            return messages.copy()
         logger.info(
-            f"[SlidingWindowCompaction] Compaction complete: "
-            f"{input_tokens} tokens -> {summary_tokens} tokens "
-            f"({len(groups_to_compress)} {group_name} compressed, {len(groups_to_keep)} {group_name} kept)"
+            "[SlidingWindowCompaction] %s complete: %d tokens -> %d tokens (%d %s compressed, %d %s kept)",
+            label,
+            input_tokens,
+            summary_tokens,
+            len(groups_to_compress),
+            group_name,
+            len(groups_to_keep),
+            group_name,
         )
         return result
+
+    def compact(
+        self,
+        messages: list[Message],
+    ) -> list[Message]:
+        """Compact messages by keeping recent iterations or user rounds."""
+        self._last_compact_used_fallback = False
+        logger.info(f"[SlidingWindowCompaction] Starting compaction on {len(messages)} messages")
+
+        prepared = self._prepare_compaction(messages)
+        if prepared is None:
+            logger.info("[SlidingWindowCompaction] Skipping: group count <= keep window")
+            return messages.copy()
+        result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name = prepared
+        summary = self._generate_summary_safe(all_compressed_messages)
+        return self._finalize_compaction(
+            messages, result, groups_to_compress, groups_to_keep, summary, group_name, "Compaction"
+        )
 
     async def compact_async(
         self,
         messages: list[Message],
     ) -> list[Message]:
-        """Async version of compact().
-
-        P2 async/sync 技术债修复: 异步 compact 链
-
-        使用 LLMCaller.call_llm_async() 替代 sync call_llm，
-        在主事件循环上执行 LLM 摘要调用，避免阻塞 event loop。
-        分组和窗口逻辑与 sync 版本相同。
-        """
+        """Async version of compact()."""
         self._last_compact_used_fallback = False
         logger.info(f"[SlidingWindowCompaction] Starting async compaction on {len(messages)} messages")
 
-        result: list[Message] = []
-        start_idx = 0
-
-        if self.keep_system and messages and messages[0].role == Role.SYSTEM:
-            result.append(messages[0])
-            start_idx = 1
-
-        if self.keep_user_rounds > 0:
-            groups = self._group_into_user_rounds(messages[start_idx:])
-            keep_count = self.keep_user_rounds
-            group_name = "user_rounds"
-        else:
-            groups = self._group_into_iterations(messages[start_idx:])
-            keep_count = self.keep_iterations
-            group_name = "iterations"
-
-        if len(groups) <= keep_count:
-            logger.info(f"[SlidingWindowCompaction] Skipping async: {len(groups)} {group_name} <= {keep_count}")
+        prepared = self._prepare_compaction(messages)
+        if prepared is None:
+            logger.info("[SlidingWindowCompaction] Skipping async: group count <= keep window")
             return messages.copy()
-
-        groups_to_compress = groups[:-keep_count]
-        groups_to_keep = groups[-keep_count:]
-
-        all_compressed_messages: list[Message] = []
-        if self.keep_system and messages and messages[0].role == Role.SYSTEM:
-            all_compressed_messages.append(messages[0])
-        for group_msgs in groups_to_compress:
-            all_compressed_messages.extend(group_msgs)
-
+        result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name = prepared
         summary = await self._generate_summary_safe_async(all_compressed_messages)
-
-        self._inject_summary(result, groups_to_keep, summary)
-        input_tokens = self.token_counter.count_tokens(messages)
-        summary_tokens = self.token_counter.count_tokens(result)
-        logger.info(
-            f"[SlidingWindowCompaction] Async compaction complete: "
-            f"{input_tokens} tokens -> {summary_tokens} tokens "
-            f"({len(groups_to_compress)} {group_name} compressed, {len(groups_to_keep)} {group_name} kept)"
+        return self._finalize_compaction(
+            messages, result, groups_to_compress, groups_to_keep, summary, group_name, "Async compaction"
         )
-        return result
 
     async def _generate_summary_safe_async(self, messages: list[Message]) -> str:
         """Async version of _generate_summary_safe."""
@@ -426,13 +409,20 @@ class SlidingWindowCompaction:
         logger.info(f"[SlidingWindowCompaction] Async split into {len(chunks)} chunks")
 
         chunk_summaries: list[str] = []
+        failed_chunks: list[int] = []
         for i, chunk in enumerate(chunks):
             try:
                 summary = await self._generate_summary_async(chunk)
                 chunk_summaries.append(summary)
                 logger.info(f"[SlidingWindowCompaction] Async chunk {i + 1}/{len(chunks)} summarized")
             except Exception as e:
-                logger.warning(f"[SlidingWindowCompaction] Async chunk {i + 1}/{len(chunks)} failed: {e}, skipping")
+                failed_chunks.append(i + 1)
+                logger.warning(f"[SlidingWindowCompaction] Async chunk {i + 1}/{len(chunks)} failed: {e}")
+
+        if failed_chunks:
+            raise RuntimeError(
+                f"Incomplete async chunked summarization: {len(failed_chunks)}/{len(chunks)} chunks failed ({failed_chunks})"
+            )
 
         if not chunk_summaries:
             raise RuntimeError("All async chunk summaries failed")
@@ -532,15 +522,22 @@ class SlidingWindowCompaction:
         chunks = self._split_into_chunks(messages, chunk_token_limit)
         logger.info(f"[SlidingWindowCompaction] Split into {len(chunks)} chunks")
 
-        # Summarize each chunk independently
+        # Summarize each chunk independently; never silently drop a failed chunk
         chunk_summaries: list[str] = []
+        failed_chunks: list[int] = []
         for i, chunk in enumerate(chunks):
             try:
                 summary = self._generate_summary(chunk)
                 chunk_summaries.append(summary)
                 logger.info(f"[SlidingWindowCompaction] Chunk {i + 1}/{len(chunks)} summarized")
             except Exception as e:
-                logger.warning(f"[SlidingWindowCompaction] Chunk {i + 1}/{len(chunks)} failed: {e}, skipping")
+                failed_chunks.append(i + 1)
+                logger.warning(f"[SlidingWindowCompaction] Chunk {i + 1}/{len(chunks)} failed: {e}")
+
+        if failed_chunks:
+            raise RuntimeError(
+                f"Incomplete chunked summarization: {len(failed_chunks)}/{len(chunks)} chunks failed ({failed_chunks})"
+            )
 
         if not chunk_summaries:
             raise RuntimeError("All chunk summaries failed")
@@ -683,12 +680,22 @@ class SlidingWindowCompaction:
             for group_msgs in groups_to_keep:
                 for msg in group_msgs:
                     if msg is first_kept_msg and not merged:
-                        original_content = msg.get_text_content()
-                        modified_content = f"{summary_prefix} The user request for this round is: {original_content}"
-                        modified_msg = msg.model_copy(update={"content": [TextBlock(text=modified_content)]})
-                        modified_msg.metadata["isSummary"] = True
+                        # Preserve all original content blocks (images, etc.) in their exact order.
+                        prefix_text = f"{summary_prefix} The user request for this round is:"
+                        new_content = list(msg.content)
+                        first_text_idx = next((idx for idx, b in enumerate(new_content) if isinstance(b, TextBlock)), None)
+                        if first_text_idx is not None:
+                            orig_block = new_content[first_text_idx]
+                            new_content[first_text_idx] = orig_block.model_copy(
+                                update={"text": f"{prefix_text} {orig_block.text}"}
+                            )
+                        else:
+                            new_content.insert(0, TextBlock(text=summary_prefix))
+                        new_metadata = dict(msg.metadata)
+                        new_metadata["isSummary"] = True
                         if self._session_id is not None:
-                            modified_msg.metadata["session_id"] = self._session_id
+                            new_metadata["session_id"] = self._session_id
+                        modified_msg = msg.model_copy(update={"content": new_content, "metadata": new_metadata})
                         result.append(modified_msg)
                         merged = True
                     else:

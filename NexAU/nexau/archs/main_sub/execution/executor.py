@@ -843,11 +843,13 @@ class Executor:
                         iteration += 1
                         continue
 
+                tools_payload = self._snapshot_structured_tool_definitions() if self.use_structured_tool_calls else None
                 before_model_hook_input = BeforeModelHookInput(
                     agent_state=agent_state,
                     max_iterations=self.max_iterations,
                     current_iteration=iteration,
                     messages=messages,
+                    tools=tools_payload,
                 )
 
                 if self.middleware_manager:
@@ -864,11 +866,6 @@ class Executor:
                         framework_context,
                         before_model_hook_input.history_event,
                     )
-
-                tools_payload = None
-                if self.use_structured_tool_calls:
-                    # 1. RFC-0006: ToolRegistry, neutral definitions.
-                    tools_payload = self._snapshot_structured_tool_definitions()
 
                 # Count current prompt tokens (including tool definitions if present)
 
@@ -890,11 +887,15 @@ class Executor:
 
                 # Get desired max_tokens from LLM config or use reasonable default
                 desired_max_tokens = self.llm_config.max_tokens or 65536
-                calculated_max_tokens = min(
-                    desired_max_tokens,
-                    available_tokens,
-                )
-                calculated_max_tokens = max(1, calculated_max_tokens)
+                if available_tokens <= 0:
+                    logger.error(
+                        "Context budget exhausted (prompt=%d >= max_context=%d); stopping before invalid API call.",
+                        current_prompt_tokens,
+                        self.max_context_tokens,
+                    )
+                    force_stop_reason = AgentStopReason.CONTEXT_TOKEN_LIMIT
+                    break
+                calculated_max_tokens = min(desired_max_tokens, available_tokens)
 
                 # Ensure we have at least some tokens for response
                 if available_tokens < 50:
@@ -934,6 +935,7 @@ class Executor:
                 )
                 model_response = self.llm_caller.call_llm(
                     messages,
+                    max_tokens=calculated_max_tokens,
                     openai_client=runtime_client,
                     force_stop_reason=force_stop_reason,
                     agent_state=agent_state,
@@ -1477,12 +1479,14 @@ class Executor:
                 state.iteration += 1
                 return _IterationOutcome.CONTINUE
 
-        # 4. Before-model middleware hooks
+        # 4. Before-model middleware hooks (snapshot tools first so compaction & executor count the same budget)
+        tools_payload = self._snapshot_structured_tool_definitions() if self.use_structured_tool_calls else None
         before_model_hook_input = BeforeModelHookInput(
             agent_state=state.agent_state,
             max_iterations=self.max_iterations,
             current_iteration=state.iteration,
             messages=state.messages,
+            tools=tools_payload,
         )
 
         if self.middleware_manager:
@@ -1507,10 +1511,6 @@ class Executor:
                 )
 
         # 5. & token
-        tools_payload = None
-        if self.use_structured_tool_calls:
-            tools_payload = self._snapshot_structured_tool_definitions()
-
         current_prompt_tokens = self.token_counter.count_tokens(
             state.messages,
             tools=tools_payload,
@@ -1526,7 +1526,15 @@ class Executor:
 
         available_tokens = self.max_context_tokens - current_prompt_tokens
         desired_max_tokens = self.llm_config.max_tokens or 65536
-        _ = max(1, min(desired_max_tokens, available_tokens))  # calculated_max_tokens (reserved for future use)
+        if available_tokens <= 0:
+            logger.error(
+                "Context budget exhausted (prompt=%d >= max_context=%d); stopping before invalid API call.",
+                current_prompt_tokens,
+                self.max_context_tokens,
+            )
+            state.force_stop_reason = AgentStopReason.CONTEXT_TOKEN_LIMIT
+            return _IterationOutcome.BREAK
+        calculated_max_tokens = min(desired_max_tokens, available_tokens)
 
         if self.max_iterations is not None and state.iteration == self.max_iterations - 2:
             state.messages.append(
@@ -1550,6 +1558,7 @@ class Executor:
         # 6. LLM - await, to_thread
         model_response = await self.llm_caller.call_llm_async(
             state.messages,
+            max_tokens=calculated_max_tokens,
             openai_client=state.runtime_client,
             force_stop_reason=state.force_stop_reason,
             agent_state=state.agent_state,

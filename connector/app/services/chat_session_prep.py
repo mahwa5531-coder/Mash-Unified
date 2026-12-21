@@ -395,15 +395,24 @@ def setup_sandbox_and_model(
             else None
         )
 
+        synced_out = (spec or {}).get("max_output_tokens") or runtime.get("max_output_tokens")
+        target_max_tokens = int(synced_out) if isinstance(synced_out, (int, float)) and int(synced_out) > 0 else None
+
+        model_changed = llm_cfg.model != target_model
+        max_tokens_changed = target_max_tokens is not None and getattr(llm_cfg, "max_tokens", None) != target_max_tokens
+
         if (
             llm_cfg.api_key != api_key
-            or llm_cfg.model != target_model
+            or model_changed
             or (target_idle_ms and getattr(llm_cfg, "stream_idle_timeout_ms", None) != target_idle_ms)
+            or max_tokens_changed
         ):
             new_llm = copy.copy(llm_cfg)
             new_llm.api_key, new_llm.model = api_key, target_model
             if target_idle_ms:
                 new_llm.stream_idle_timeout_ms = target_idle_ms
+            if model_changed or target_max_tokens is not None:
+                new_llm.max_tokens = target_max_tokens
             cfg_updates["llm_config"] = new_llm
 
     cur_sb = getattr(effective_agent_config, "sandbox_config", None)
