@@ -64,28 +64,54 @@ export async function fetchSessions(): Promise<SessionItem[]> {
   return res.data;
 }
 
+export interface TranscriptCursor {
+  beforeSeq?: number | null;
+  throughSeq?: number | null;
+  projectionVersion?: string | null;
+}
+
 export interface TranscriptResponse {
   lines: any[];
   total: number;
+  snapshotTotal?: number;
+  nextBeforeSeq?: number | null;
+  hasMore?: boolean;
+  projectionVersion?: string | null;
+  projectionStale?: boolean;
 }
 
 export async function fetchTranscript(
-  sessionId: string, 
-  limit: number = 30, 
+  sessionId: string,
+  limit: number = 30,
   shallowTools: boolean = false,
-  offset: number = 0
+  offset: number = 0,
+  cursor?: TranscriptCursor
 ): Promise<TranscriptResponse> {
   const params = new URLSearchParams();
   if (limit > 0) params.set("limit", limit.toString());
   if (shallowTools) params.set("shallow_tools", "true");
-  if (offset > 0) params.set("offset", offset.toString());
+  if (cursor?.beforeSeq != null) {
+    params.set("before_seq", String(cursor.beforeSeq));
+  } else if (offset > 0) {
+    params.set("offset", offset.toString());
+  }
+  if (cursor?.throughSeq != null) params.set("through_seq", String(cursor.throughSeq));
+  if (cursor?.projectionVersion) params.set("projection_version", cursor.projectionVersion);
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await safeFetch(`${BASE_URL}/sessions/${sessionId}/transcript${qs}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch transcript: ${res.status}`);
   }
   const data = await res.json();
-  return { lines: data.lines || [], total: data.total || 0 };
+  return {
+    lines: data.lines || [],
+    total: data.total || 0,
+    snapshotTotal: typeof data.snapshot_total === 'number' ? data.snapshot_total : undefined,
+    nextBeforeSeq: data.next_before_seq !== undefined ? data.next_before_seq : undefined,
+    hasMore: typeof data.has_more === 'boolean' ? data.has_more : undefined,
+    projectionVersion: typeof data.projection_version === 'string' ? data.projection_version : null,
+    projectionStale: Boolean(data.projection_stale),
+  };
 }
 
 export async function markSessionViewed(sessionId: string): Promise<boolean> {

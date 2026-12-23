@@ -8,12 +8,21 @@ from typing import Any
 
 from fastapi import HTTPException
 from nexau.archs.session import AgentRunActionKey, AgentRunActionService
+from nexau.archs.session.agent_run_action_service import _fold_message_actions
 from nexau.archs.session.models import AgentRunActionModel, SessionModel
-from nexau.archs.session.orm import ComparisonFilter
+from nexau.archs.session.orm import AndFilter, ComparisonFilter, OrFilter
 from nexau.core.messages import Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
 
 from app.dependencies import resolve_engine as _get_engine
 from app.paths import validate_safe_id
+from app.services.session_transcript_store import (
+    append_projection_entries_atomically,
+    get_action_fingerprint,
+    get_projection_meta,
+    has_existing_message_ids,
+    query_projection_page,
+    replace_projection_atomically,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -284,12 +293,283 @@ def messages_to_transcript_lines(
     return lines
 
 
+def _pending_signature(pending_map: dict[str, Any]) -> str:
+    if not pending_map:
+        return ""
+    try:
+        return json.dumps(pending_map, sort_keys=True, default=str)
+    except Exception:
+        return str(len(pending_map))
+
+
+def _slice_transcript_lines(
+    lines: list[dict[str, Any]],
+    *,
+    limit: int | None,
+    offset: int,
+    before_seq: int | None,
+    through_seq: int | None,
+    proj_version: str,
+    requested_version: str | None,
+) -> dict[str, Any]:
+    total_lines = len(lines)
+    snapshot_end = total_lines
+    if through_seq is not None:
+        snapshot_end = max(0, min(total_lines, int(through_seq)))
+
+    if before_seq is not None:
+        end_idx = max(0, min(snapshot_end, int(before_seq)))
+        start_idx = max(0, end_idx - limit) if (limit is not None and limit > 0) else 0
+        page_lines = lines[start_idx:end_idx]
+    elif limit is not None and limit > 0:
+        end_idx = max(0, snapshot_end - max(0, offset))
+        start_idx = max(0, end_idx - limit)
+        page_lines = lines[start_idx:end_idx]
+    else:
+        start_idx = 0
+        page_lines = lines[:snapshot_end]
+
+    return {
+        "lines": page_lines,
+        "total": total_lines,
+        "snapshot_total": snapshot_end,
+        "next_before_seq": start_idx if start_idx > 0 else None,
+        "has_more": start_idx > 0,
+        "projection_version": proj_version,
+        "projection_stale": bool(requested_version and requested_version != proj_version),
+    }
+
+
+async def _hydrate_run_metadata(
+    actions: list[AgentRunActionModel],
+    messages: list[Message],
+    user_id: str,
+    session_id: str,
+) -> bool:
+    """Hydrate run durations/status onto messages; return True if any run is live."""
+    has_active_run = False
+    if not actions:
+        return False
+
+    run_meta: dict[str, dict[str, Any]] = {}
+    msg_to_run: dict[str, str] = {}
+    msg_to_created_at: dict[str, Any] = {}
+
+    for a in actions:
+        rid = getattr(a, "run_id", None)
+        if not rid:
+            continue
+        if rid not in run_meta:
+            run_meta[rid] = {
+                "start_ns": None,
+                "end_ns": None,
+                "status": None,
+                "reason": None,
+                "first_asst_ns": None,
+                "timestamps": [],
+            }
+        rm = run_meta[rid]
+        ans = getattr(a, "created_at_ns", 0) or 0
+        if ans > 0:
+            rm["timestamps"].append(ans)
+
+        atype = str(getattr(getattr(a, "action_type", ""), "value", getattr(a, "action_type", "")))
+        extra = getattr(a, "extra", None) or {}
+        if isinstance(extra, str):
+            try:
+                extra = json.loads(extra)
+            except Exception:
+                extra = {}
+
+        if atype == "run_start":
+            rm["start_ns"] = ans
+        elif atype == "run_end":
+            rm["end_ns"] = extra.get("finished_at_ns") or ans
+            rm["status"] = extra.get("status") or "ok"
+            rm["reason"] = extra.get("reason")
+        elif atype in ("append", "replace"):
+            app_msgs = getattr(a, "append_messages", None) or getattr(a, "replace_messages", None) or []
+            for m in app_msgs:
+                mid = str(getattr(m, "id", "") or "")
+                if mid and (atype != "replace" or mid not in msg_to_run):
+                    msg_to_run[mid] = rid
+                    m_ts = getattr(m, "created_at", None) or getattr(a, "created_at", None)
+                    if m_ts:
+                        msg_to_created_at[mid] = m_ts
+                m_role = getattr(m, "role", None)
+                if (m_role in ("assistant", Role.ASSISTANT)) and rm["first_asst_ns"] is None and ans > 0:
+                    rm["first_asst_ns"] = ans
+
+    try:
+        from app.routers.chat import get_sse_server
+
+        runtime = get_sse_server()
+        for rid, rm in run_meta.items():
+            if rm["start_ns"] and not rm["end_ns"]:
+                rm["active"] = await runtime.is_stream_run_active(
+                    run_id=rid, user_id=user_id, session_id=session_id,
+                )
+                if rm["active"]:
+                    has_active_run = True
+    except Exception as runtime_err:
+        logger.debug("Could not query active runtime for session %s: %s", session_id, runtime_err)
+
+    for m in messages:
+        mid = str(getattr(m, "id", "") or "")
+        rid = msg_to_run.get(mid)
+        if not isinstance(getattr(m, "metadata", None), dict):
+            m.metadata = {}
+        if mid in msg_to_created_at and not getattr(m, "created_at", None):
+            m.created_at = msg_to_created_at[mid]
+
+        if rid and rid in run_meta:
+            rm = run_meta[rid]
+            start = rm["start_ns"] or (rm["timestamps"][0] if rm["timestamps"] else None)
+            end = rm["end_ns"] or (rm["timestamps"][-1] if rm["timestamps"] else None)
+            if start and end and end >= start:
+                m.metadata["total_duration_seconds"] = round((end - start) / 1e9, 2)
+            first_asst = rm["first_asst_ns"]
+            if start and first_asst and first_asst >= start and not rm.get("first_asst_hydrated"):
+                m.metadata["thinking_duration_seconds"] = round((first_asst - start) / 1e9, 2)
+                rm["first_asst_hydrated"] = True
+            if rm.get("status"):
+                raw_st = str(rm["status"]).lower()
+                norm_st = "aborted" if raw_st in ("cancelled", "abort", "aborted") else ("error" if raw_st in ("error", "failed") else "completed")
+                m.metadata["status"] = norm_st
+            elif rm.get("start_ns") and not rm.get("end_ns"):
+                if rm.get("active"):
+                    m.metadata["status"] = "running"
+                else:
+                    m.metadata["status"] = "interrupted"
+                    m.metadata["error"] = "The runtime stopped before this run finished. Review completed tool actions before continuing."
+            else:
+                m.metadata["status"] = "completed"
+            if rm.get("reason"):
+                m.metadata["reason"] = rm["reason"]
+            m.metadata["run_id"] = rid
+            m.metadata["turn_id"] = f"turn_{rid}"
+    return has_active_run
+
+
+async def _try_incremental_projection_append(
+    eng: Any,
+    sa_engine: Any,
+    session_id: str,
+    user_id: str,
+    pending_map: dict[str, Any],
+    pending_sig: str,
+    meta: dict[str, Any],
+    *,
+    fp_cnt: int,
+    fp_last_id: str,
+    fp_last_ns: int,
+    fp_token: str,
+) -> bool:
+    """Fast O(new_actions) projection update for append-only / compaction deltas.
+
+    Returns True when the SQLite projection was updated atomically in place;
+    returns False when a full atomic rebuild is required (UNDO, user clear,
+    cross-batch tool results, duplicate message IDs, or active/open runs).
+    """
+    delta_count = fp_cnt - meta["action_count"]
+    if delta_count <= 0 or meta["action_count"] <= 0:
+        return False
+
+    try:
+        # Strictly after (last_action_ns, last_action_id) using ORM comparison filters.
+        tail_filter = AndFilter(
+            filters=[
+                ComparisonFilter.eq("session_id", session_id),
+                OrFilter(
+                    filters=[
+                        ComparisonFilter.gt("created_at_ns", meta["last_action_ns"]),
+                        AndFilter(
+                            filters=[
+                                ComparisonFilter.eq("created_at_ns", meta["last_action_ns"]),
+                                ComparisonFilter.gt("action_id", meta["last_action_id"]),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        )
+        new_actions = sorted(
+            await eng.find_many(AgentRunActionModel, filters=tail_filter),
+            key=lambda a: (int(getattr(a, "created_at_ns", 0) or 0), str(getattr(a, "action_id", "") or "")),
+        )
+    except Exception as delta_err:
+        logger.debug("Incremental delta query failed for %s: %s", session_id, delta_err)
+        return False
+
+    if len(new_actions) != delta_count:
+        return False
+
+    # Require self-contained completed runs (or standalone compaction REPLACEs).
+    started_runs: set[str] = set()
+    ended_runs: set[str] = set()
+    for a in new_actions:
+        atype = str(getattr(getattr(a, "action_type", ""), "value", getattr(a, "action_type", "")))
+        rid = str(getattr(a, "run_id", "") or "")
+        if atype == "undo":
+            return False
+        if atype == "replace":
+            extra = a.extra if isinstance(a.extra, dict) else {}
+            if not str(extra.get("reason") or "").startswith("compact_"):
+                return False
+        elif atype == "run_start" and rid:
+            started_runs.add(rid)
+        elif atype == "run_end" and rid:
+            ended_runs.add(rid)
+        elif atype == "append" and rid and rid not in started_runs:
+            # Appending to a run started in an earlier batch -> rebuild to preserve duration/status.
+            return False
+
+    if started_runs != ended_runs:
+        return False
+
+    new_messages = _fold_message_actions(new_actions, ignore_compaction_replaces=True)
+    if new_messages:
+        # Cross-batch tool result would mutate an earlier assistant message's tool row.
+        use_ids = {str(b.id) for m in new_messages for b in m.content if isinstance(b, ToolUseBlock)}
+        for m in new_messages:
+            for b in m.content:
+                if isinstance(b, ToolResultBlock) and str(b.tool_use_id) not in use_ids:
+                    return False
+
+        await _hydrate_run_metadata(new_actions, new_messages, user_id, session_id)
+        new_lines = messages_to_transcript_lines(
+            new_messages, pending_map=pending_map, shallow_tools=False, session_id=session_id
+        )
+        new_mids = [str(line.get("id") or "") for line in new_lines]
+        if await has_existing_message_ids(sa_engine, session_id, new_mids):
+            return False
+    else:
+        new_lines = []
+
+    await append_projection_entries_atomically(
+        sa_engine,
+        session_id,
+        new_lines,
+        start_seq=meta["total_entries"],
+        action_count=fp_cnt,
+        last_action_id=fp_last_id,
+        last_action_ns=fp_last_ns,
+        pending_sig=pending_sig,
+        version_token=fp_token,
+        visible_count=meta["visible_count"],
+    )
+    return True
+
+
 async def load_session_transcript(
     engine: Any,
     session_id: str,
     limit: int | None = None,
     offset: int = 0,
     shallow_tools: bool = False,
+    before_seq: int | None = None,
+    through_seq: int | None = None,
+    projection_version: str | None = None,
 ) -> dict[str, Any]:
     try:
         validate_safe_id(session_id, "session_id")
@@ -298,11 +578,74 @@ async def load_session_transcript(
 
     eng = _get_engine(engine)
     if not eng:
-        return {"lines": [], "total": 0}
+        return {
+            "lines": [], "total": 0, "snapshot_total": 0,
+            "next_before_seq": None, "has_more": False,
+            "projection_version": None, "projection_stale": False,
+        }
     try:
         session_obj = await eng.find_first(SessionModel, filters=ComparisonFilter.eq("session_id", session_id))
         pending_map = (getattr(session_obj, "pending_tool_calls", None) or {}) if session_obj else {}
         user_id = session_obj.user_id if (session_obj and session_obj.user_id) else "default_user"
+
+        pending_sig = _pending_signature(pending_map)
+        sa_engine = getattr(eng, "_engine", None)
+        fp_tuple = await get_action_fingerprint(sa_engine, session_id) if sa_engine is not None else None
+        if sa_engine is not None and fp_tuple is not None:
+            fp_cnt, fp_last_id, fp_last_ns, fp_token = fp_tuple
+            meta = await get_projection_meta(sa_engine, session_id)
+            if (
+                meta is not None
+                and meta["version_token"] == fp_token
+                and meta["pending_sig"] == pending_sig
+            ):
+                return await query_projection_page(
+                    sa_engine,
+                    session_id,
+                    limit=limit,
+                    offset=offset,
+                    before_seq=before_seq,
+                    through_seq=through_seq,
+                    shallow_tools=shallow_tools,
+                    total_visible=meta["visible_count"],
+                    version_token=fp_token,
+                    requested_version=projection_version,
+                )
+            if (
+                meta is not None
+                and meta["pending_sig"] == pending_sig
+                and fp_cnt > meta["action_count"]
+            ):
+                appended = await _try_incremental_projection_append(
+                    eng,
+                    sa_engine,
+                    session_id,
+                    user_id,
+                    pending_map,
+                    pending_sig,
+                    meta,
+                    fp_cnt=fp_cnt,
+                    fp_last_id=fp_last_id,
+                    fp_last_ns=fp_last_ns,
+                    fp_token=fp_token,
+                )
+                if appended:
+                    refreshed_meta = await get_projection_meta(sa_engine, session_id)
+                    if refreshed_meta is not None:
+                        return await query_projection_page(
+                            sa_engine,
+                            session_id,
+                            limit=limit,
+                            offset=offset,
+                            before_seq=before_seq,
+                            through_seq=through_seq,
+                            shallow_tools=shallow_tools,
+                            total_visible=refreshed_meta["visible_count"],
+                            version_token=fp_token,
+                            requested_version=projection_version,
+                        )
+        else:
+            fp_cnt, fp_last_id, fp_last_ns, fp_token = 0, "", 0, ""
 
         agent_run_service = AgentRunActionService(engine=eng)
         key = AgentRunActionKey(user_id=user_id, session_id=session_id, agent_id="")
@@ -333,114 +676,64 @@ async def load_session_transcript(
             else await agent_run_service.load_messages(key=key)
         )
 
-        if actions:
-            run_meta: dict[str, dict[str, Any]] = {}
-            msg_to_run: dict[str, str] = {}
-            msg_to_created_at: dict[str, Any] = {}
+        has_active_run = await _hydrate_run_metadata(actions, messages, user_id, session_id)
 
-            for a in actions:
-                rid = getattr(a, "run_id", None)
-                if not rid:
-                    continue
-                if rid not in run_meta:
-                    run_meta[rid] = {
-                        "start_ns": None,
-                        "end_ns": None,
-                        "status": None,
-                        "reason": None,
-                        "first_asst_ns": None,
-                        "timestamps": [],
-                    }
-                rm = run_meta[rid]
-                ans = getattr(a, "created_at_ns", 0) or 0
-                if ans > 0:
-                    rm["timestamps"].append(ans)
+        # Persist full (non-shallow) lines so shallow truncation is applied strictly
+        # at read time to the returned page without discarding underlying tool evidence.
+        full_lines = messages_to_transcript_lines(messages, pending_map=pending_map, shallow_tools=False, session_id=session_id)
+        if not fp_token:
+            fp_cnt = len(actions)
+            fp_last_id = str(getattr(actions[-1], "action_id", "") or "") if actions else ""
+            fp_last_ns = int(getattr(actions[-1], "created_at_ns", 0) or 0) if actions else 0
+            fp_token = f"{fp_cnt}:{fp_last_id}:{fp_last_ns}"
 
-                atype = getattr(a, "action_type", "")
-                extra = getattr(a, "extra", None) or {}
-                if isinstance(extra, str):
-                    try:
-                        extra = json.loads(extra)
-                    except Exception:
-                        extra = {}
-
-                if atype == "run_start":
-                    rm["start_ns"] = ans
-                elif atype == "run_end":
-                    rm["end_ns"] = extra.get("finished_at_ns") or ans
-                    rm["status"] = extra.get("status") or "ok"
-                    rm["reason"] = extra.get("reason")
-                elif atype in ("append", "replace"):
-                    app_msgs = getattr(a, "append_messages", None) or getattr(a, "replace_messages", None) or []
-                    for m in app_msgs:
-                        mid = str(getattr(m, "id", "") or "")
-                        if mid and (atype != "replace" or mid not in msg_to_run):
-                            msg_to_run[mid] = rid
-                            m_ts = getattr(m, "created_at", None) or getattr(a, "created_at", None)
-                            if m_ts:
-                                msg_to_created_at[mid] = m_ts
-                        m_role = getattr(m, "role", None)
-                        if (m_role in ("assistant", Role.ASSISTANT)) and rm["first_asst_ns"] is None and ans > 0:
-                            rm["first_asst_ns"] = ans
-
+        if sa_engine is not None and not has_active_run:
             try:
-                from app.routers.chat import get_sse_server
+                await replace_projection_atomically(
+                    sa_engine,
+                    session_id,
+                    full_lines,
+                    action_count=fp_cnt,
+                    last_action_id=fp_last_id,
+                    last_action_ns=fp_last_ns,
+                    pending_sig=pending_sig,
+                    version_token=fp_token,
+                )
+                return await query_projection_page(
+                    sa_engine,
+                    session_id,
+                    limit=limit,
+                    offset=offset,
+                    before_seq=before_seq,
+                    through_seq=through_seq,
+                    shallow_tools=shallow_tools,
+                    total_visible=len(full_lines),
+                    version_token=fp_token,
+                    requested_version=projection_version,
+                )
+            except Exception as proj_err:
+                logger.warning("Transcript projection write failed for %s; falling back: %s", session_id, proj_err)
 
-                runtime = get_sse_server()
-                for rid, rm in run_meta.items():
-                    if rm["start_ns"] and not rm["end_ns"]:
-                        rm["active"] = await runtime.is_stream_run_active(
-                            run_id=rid, user_id=user_id, session_id=session_id,
-                        )
-            except Exception as runtime_err:
-                logger.debug("Could not query active runtime for session %s: %s", session_id, runtime_err)
-
-            for m in messages:
-                mid = str(getattr(m, "id", "") or "")
-                rid = msg_to_run.get(mid)
-                if not isinstance(getattr(m, "metadata", None), dict):
-                    m.metadata = {}
-                if mid in msg_to_created_at and not getattr(m, "created_at", None):
-                    m.created_at = msg_to_created_at[mid]
-
-                if rid and rid in run_meta:
-                    rm = run_meta[rid]
-                    start = rm["start_ns"] or (rm["timestamps"][0] if rm["timestamps"] else None)
-                    end = rm["end_ns"] or (rm["timestamps"][-1] if rm["timestamps"] else None)
-                    if start and end and end >= start:
-                        m.metadata["total_duration_seconds"] = round((end - start) / 1e9, 2)
-                    first_asst = rm["first_asst_ns"]
-                    if start and first_asst and first_asst >= start and not rm.get("first_asst_hydrated"):
-                        m.metadata["thinking_duration_seconds"] = round((first_asst - start) / 1e9, 2)
-                        rm["first_asst_hydrated"] = True
-                    if rm.get("status"):
-                        raw_st = str(rm["status"]).lower()
-                        norm_st = "aborted" if raw_st in ("cancelled", "abort", "aborted") else ("error" if raw_st in ("error", "failed") else "completed")
-                        m.metadata["status"] = norm_st
-                    elif rm.get("start_ns") and not rm.get("end_ns"):
-                        if rm.get("active"):
-                            m.metadata["status"] = "running"
-                        else:
-                            m.metadata["status"] = "interrupted"
-                            m.metadata["error"] = "The runtime stopped before this run finished. Review completed tool actions before continuing."
-                    else:
-                        m.metadata["status"] = "completed"
-                    if rm.get("reason"):
-                        m.metadata["reason"] = rm["reason"]
-                    m.metadata["run_id"] = rid
-                    m.metadata["turn_id"] = f"turn_{rid}"
-
-        lines = messages_to_transcript_lines(messages, pending_map=pending_map, shallow_tools=shallow_tools, session_id=session_id)
-        total_lines = len(lines)
-        if limit is not None and limit > 0:
-            start_idx = max(0, total_lines - limit - offset)
-            end_idx = total_lines - offset if offset > 0 else total_lines
-            lines = lines[start_idx:end_idx]
-
-        return {"lines": lines, "total": total_lines}
+        lines = (
+            messages_to_transcript_lines(messages, pending_map=pending_map, shallow_tools=True, session_id=session_id)
+            if shallow_tools
+            else full_lines
+        )
+        return _slice_transcript_lines(
+            lines,
+            limit=limit, offset=offset, before_seq=before_seq,
+            through_seq=through_seq, proj_version=fp_token,
+            requested_version=projection_version,
+        )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning(f"Error loading transcript: {e}")
-        return {"lines": [], "total": 0}
+        return {
+            "lines": [], "total": 0, "snapshot_total": 0,
+            "next_before_seq": None, "has_more": False,
+            "projection_version": None, "projection_stale": False,
+        }
 
 
 async def load_session_history(

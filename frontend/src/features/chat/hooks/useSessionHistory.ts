@@ -33,9 +33,11 @@ export function useSessionHistory({
   const [historyRetryNonce, setHistoryRetryNonce] = useState(0);
 
   const updatePaginationState = useCallback((s: SessionRuntimeState) => {
-    const remaining = Math.max(0, s.totalHistoryCount - s.loadedRawCount);
+    const remaining = s.nextBeforeSeq != null
+      ? Math.max(0, s.nextBeforeSeq)
+      : Math.max(0, s.totalHistoryCount - s.loadedRawCount);
     setRemainingEarlierCount(remaining);
-    setHasEarlierTurns(remaining > 0);
+    setHasEarlierTurns(s.hasMore !== undefined ? s.hasMore : remaining > 0);
   }, []);
 
   const retryLoadHistory = useCallback(() => {
@@ -47,11 +49,22 @@ export function useSessionHistory({
     if (!curSid) return;
     const s = sessionStore.get(curSid);
     if (!s || isLoadingEarlier || isFetchingEarlierRef.current) return;
-    if (s.loadedRawCount >= s.totalHistoryCount) {
+    const canUseCursor = s.nextBeforeSeq != null;
+    if (!canUseCursor && s.hasMore === false) {
       setHasEarlierTurns(false);
       setRemainingEarlierCount(0);
       return;
     }
+    if (!canUseCursor && s.loadedRawCount >= s.totalHistoryCount) {
+      setHasEarlierTurns(false);
+      setRemainingEarlierCount(0);
+      return;
+    }
+
+    const reqGeneration = s.historyGeneration || 0;
+    const reqBeforeSeq = s.nextBeforeSeq;
+    const reqThroughSeq = s.snapshotTotal;
+    const reqProjectionVersion = s.projectionVersion;
 
     isFetchingEarlierRef.current = true;
     setIsLoadingEarlier(true);
@@ -59,7 +72,24 @@ export function useSessionHistory({
     try {
       // Paginate in smoother 40-item chunks rather than massive 100-line blocks
       const PAGE_SIZE = 40;
-      const resp = await fetchTranscript(curSid, PAGE_SIZE, false, s.loadedRawCount);
+      const resp = await fetchTranscript(
+        curSid,
+        PAGE_SIZE,
+        false,
+        s.loadedRawCount,
+        canUseCursor
+          ? { beforeSeq: reqBeforeSeq, throughSeq: reqThroughSeq, projectionVersion: reqProjectionVersion }
+          : undefined,
+      );
+      // Reject stale responses if the session was reloaded, cleared, or switched mid-flight
+      const liveState = sessionStore.get(curSid);
+      if (!liveState || (liveState.historyGeneration || 0) !== reqGeneration) {
+        return;
+      }
+      if (resp.projectionStale) {
+        setEarlierLoadError(true);
+        return;
+      }
       const olderLines = resp.lines || [];
 
       if (olderLines.length > 0) {
@@ -70,6 +100,9 @@ export function useSessionHistory({
           return !id || !existingIds.has(id);
         });
         s.totalHistoryCount = resp.total || s.totalHistoryCount;
+        if (resp.nextBeforeSeq !== undefined) s.nextBeforeSeq = resp.nextBeforeSeq;
+        if (resp.hasMore !== undefined) s.hasMore = resp.hasMore;
+        if (resp.projectionVersion) s.projectionVersion = resp.projectionVersion;
 
         if (uniqueOlderLines.length > 0) {
           s.rawLines = [...uniqueOlderLines, ...(s.rawLines || [])];
@@ -89,7 +122,14 @@ export function useSessionHistory({
           if (activeSessionIdRef.current === curSid) updatePaginationState(s);
         }
       } else {
-        s.loadedRawCount = s.totalHistoryCount;
+        // Only mark exhausted when the backend explicitly confirms hasMore === false.
+        if (resp.hasMore === false) {
+          s.hasMore = false;
+          s.nextBeforeSeq = null;
+          s.loadedRawCount = s.totalHistoryCount;
+        } else if (resp.hasMore === undefined) {
+          s.loadedRawCount = s.totalHistoryCount;
+        }
         updatePaginationState(s);
       }
     } catch (err) {

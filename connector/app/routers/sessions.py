@@ -114,8 +114,14 @@ async def list_sessions_by_project(project_id: str, engine: DatabaseEngineDep) -
 async def get_transcript(
     session_id: str, engine: DatabaseEngineDep,
     limit: int | None = None, offset: int = 0, shallow_tools: bool = False,
+    before_seq: int | None = None, through_seq: int | None = None,
+    projection_version: str | None = None,
 ) -> dict[str, Any]:
-    return await load_session_transcript(engine=engine, session_id=session_id, limit=limit, offset=offset, shallow_tools=shallow_tools)
+    return await load_session_transcript(
+        engine=engine, session_id=session_id, limit=limit, offset=offset,
+        shallow_tools=shallow_tools, before_seq=before_seq,
+        through_seq=through_seq, projection_version=projection_version,
+    )
 
 
 @router.get("/api/sessions/{user_id}/{session_id}/history")

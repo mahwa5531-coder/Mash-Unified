@@ -15,6 +15,11 @@ export interface SessionRuntimeState {
   streamProgress?: StreamProgress;
   loadedRawCount: number;
   totalHistoryCount: number;
+  snapshotTotal?: number;
+  nextBeforeSeq?: number | null;
+  hasMore?: boolean;
+  projectionVersion?: string | null;
+  historyGeneration?: number;
   isStreaming: boolean;
   tokenBuffer: string;
   thoughtBuffer: string;
@@ -99,6 +104,11 @@ export function getOrCreateSessionState(sid: string): SessionRuntimeState {
     activeTurnId: null,
     loadedRawCount: 0,
     totalHistoryCount: 0,
+    snapshotTotal: 0,
+    nextBeforeSeq: null,
+    hasMore: false,
+    projectionVersion: null,
+    historyGeneration: 0,
     isStreaming: false,
     tokenBuffer: '',
     thoughtBuffer: '',

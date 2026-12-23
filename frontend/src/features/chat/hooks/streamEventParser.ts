@@ -73,11 +73,22 @@ export async function rehydrateSessionTranscript(
     s.isHistoryLoaded = true;
     s.historyLoadError = false;
     s.totalHistoryCount = resp.total || 0;
+    s.snapshotTotal = resp.snapshotTotal ?? s.totalHistoryCount;
+    s.nextBeforeSeq = resp.nextBeforeSeq !== undefined ? resp.nextBeforeSeq : null;
+    s.hasMore = resp.hasMore !== undefined ? resp.hasMore : (s.totalHistoryCount > rawLines.length);
+    s.projectionVersion = resp.projectionVersion ?? null;
+    s.historyGeneration = (s.historyGeneration || 0) + 1;
     s.rawLines = rawLines;
     s.loadedRawCount = rawLines.length;
     if (rawLines.length > 0) {
       const parsedMsgs = parseSessionHistory(rawLines);
-      s.chatMessages = s.isStreaming ? [...parsedMsgs, ...s.chatMessages] : parsedMsgs;
+      if (s.isStreaming) {
+        const existingIds = new Set(s.chatMessages.map((m) => m.id).filter(Boolean));
+        const uniqueParsed = parsedMsgs.filter((m) => !m.id || !existingIds.has(m.id));
+        s.chatMessages = [...uniqueParsed, ...s.chatMessages];
+      } else {
+        s.chatMessages = parsedMsgs;
+      }
     }
     onLoaded?.(s.chatMessages, s);
   } catch (err) {
