@@ -112,4 +112,7 @@ jobs:
       - name: Check browser compaction and concurrent reconnection
         run: node tests/test_context_runtime_live.mjs
       - name: Check Electron compaction and reconnection
-        run: node tests/test_context_runtime_live.mjs --desktop
+        run: |
+          if (-not (Test-Path node_modules/electron/dist/electron.exe)) { node node_modules/electron/install.js }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/test_context_runtime_live.mjs --desktop
