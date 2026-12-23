@@ -42,7 +42,7 @@ jobs:
         run: |
           python scripts/run_required_pytest.py NexAU/tests/unit/test_executor.py NexAU/tests/unit/test_llm.py NexAU/tests/unit/test_llm_caller_coverage2.py NexAU/tests/unit/test_openai_chat_completion_aggregator.py NexAU/tests/unit/test_round_and_token_reminder.py NexAU/tests/unit/test_transports_base.py
       - name: Check persisted history and compaction semantics
-        run: python scripts/run_required_pytest.py NexAU/tests/integration/test_load_messages_semantics.py NexAU/tests/harness_eval/test_persistence_crash_recovery.py connector/tests/test_compaction_transcript_storage.py
+        run: python scripts/run_required_pytest.py NexAU/tests/integration/test_load_messages_semantics.py NexAU/tests/harness_eval/test_persistence_crash_recovery.py connector/tests/test_compaction_transcript_storage.py connector/tests/test_session_history_pagination.py connector/tests/test_transcript_projection_store.py
       - name: Check Connector runtime contracts
         run: |
           python scripts/run_required_pytest.py connector/tests/test_single_source_of_truth.py connector/tests/test_stream_idempotency.py connector/tests/test_sessions_and_stream_edge_cases.py

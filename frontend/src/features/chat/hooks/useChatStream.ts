@@ -168,13 +168,16 @@ export function useChatStream({
         if (activeSid === activeSessionIdRef.current) setIsStreaming(false);
         void syncAuthUsage();
         if (targetSession.isHistoryLoaded && targetSession.totalHistoryCount > 0) {
-          // ponytail: reconcile actual transcript total after a run instead of guessing += 2;
-          // upgrade path is keyset pagination (before_seq/through_seq) in v0.2.0.
+          // Reconcile persisted total from indexed SQLite projection without moving the
+          // older-history snapshot cursor (nextBeforeSeq / snapshotTotal stay anchored).
+          const reqGen = targetSession.historyGeneration || 0;
           void fetchTranscript(activeSid, 1, true, 0).then((resp) => {
+            const live = sessionStore.get(activeSid);
+            if (!live || (live.historyGeneration || 0) !== reqGen) return;
             if (typeof resp?.total !== 'number' || resp.total <= 0) return;
-            const delta = Math.max(0, resp.total - targetSession.totalHistoryCount);
-            targetSession.totalHistoryCount = resp.total;
-            targetSession.loadedRawCount += delta;
+            const delta = Math.max(0, resp.total - live.totalHistoryCount);
+            live.totalHistoryCount = resp.total;
+            live.loadedRawCount += delta;
           }).catch(() => {});
         }
       },
@@ -215,6 +218,9 @@ export function useChatStream({
   const handleUndo = useCallback((flatIdx?: number, userText?: string, turnIdx?: number, turnId?: string) => {
     const activeSid = activeSessionIdRef.current || sessionId;
     if (!activeSid) return;
+    // Invalidate any in-flight older-page transcript request so it cannot reintroduce undone rows.
+    const st = sessionStore.get(activeSid);
+    if (st) st.historyGeneration = (st.historyGeneration || 0) + 1;
     const msgs = executeSessionUndo(activeSid, flatIdx, turnIdx, turnId, (restored) => {
       if (activeSid === activeSessionIdRef.current) setChatMessages(restored);
     });

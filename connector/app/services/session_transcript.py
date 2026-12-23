@@ -546,7 +546,7 @@ async def _try_incremental_projection_append(
     else:
         new_lines = []
 
-    await append_projection_entries_atomically(
+    appended = await append_projection_entries_atomically(
         sa_engine,
         session_id,
         new_lines,
@@ -557,8 +557,12 @@ async def _try_incremental_projection_append(
         pending_sig=pending_sig,
         version_token=fp_token,
         visible_count=meta["visible_count"],
+        expected_action_count=meta["action_count"],
+        expected_last_action_id=meta["last_action_id"],
+        expected_last_action_ns=meta["last_action_ns"],
+        expected_pending_sig=meta["pending_sig"],
     )
-    return True
+    return appended
 
 
 async def load_session_transcript(
@@ -608,7 +612,7 @@ async def load_session_transcript(
                     through_seq=through_seq,
                     shallow_tools=shallow_tools,
                     total_visible=meta["visible_count"],
-                    version_token=fp_token,
+                    structure_epoch=meta["structure_epoch"],
                     requested_version=projection_version,
                 )
             if (
@@ -641,7 +645,27 @@ async def load_session_transcript(
                             through_seq=through_seq,
                             shallow_tools=shallow_tools,
                             total_visible=refreshed_meta["visible_count"],
-                            version_token=fp_token,
+                            structure_epoch=refreshed_meta["structure_epoch"],
+                            requested_version=projection_version,
+                        )
+                else:
+                    # Another concurrent writer may have won the CAS race; serve its state if current.
+                    winner_meta = await get_projection_meta(sa_engine, session_id)
+                    if (
+                        winner_meta is not None
+                        and winner_meta["version_token"] == fp_token
+                        and winner_meta["pending_sig"] == pending_sig
+                    ):
+                        return await query_projection_page(
+                            sa_engine,
+                            session_id,
+                            limit=limit,
+                            offset=offset,
+                            before_seq=before_seq,
+                            through_seq=through_seq,
+                            shallow_tools=shallow_tools,
+                            total_visible=winner_meta["visible_count"],
+                            structure_epoch=winner_meta["structure_epoch"],
                             requested_version=projection_version,
                         )
         else:
@@ -689,7 +713,7 @@ async def load_session_transcript(
 
         if sa_engine is not None and not has_active_run:
             try:
-                await replace_projection_atomically(
+                new_epoch = await replace_projection_atomically(
                     sa_engine,
                     session_id,
                     full_lines,
@@ -699,6 +723,7 @@ async def load_session_transcript(
                     pending_sig=pending_sig,
                     version_token=fp_token,
                 )
+                latest_meta = await get_projection_meta(sa_engine, session_id)
                 return await query_projection_page(
                     sa_engine,
                     session_id,
@@ -707,8 +732,8 @@ async def load_session_transcript(
                     before_seq=before_seq,
                     through_seq=through_seq,
                     shallow_tools=shallow_tools,
-                    total_visible=len(full_lines),
-                    version_token=fp_token,
+                    total_visible=latest_meta["visible_count"] if latest_meta else len(full_lines),
+                    structure_epoch=latest_meta["structure_epoch"] if latest_meta else new_epoch,
                     requested_version=projection_version,
                 )
             except Exception as proj_err:

@@ -21,7 +21,11 @@ from nexau.archs.session.models import AgentRunActionModel
 from nexau.archs.session.orm import SQLDatabaseEngine
 from nexau.core.messages import Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
 from app.services.session_transcript import load_session_transcript
-from app.services.session_transcript_store import get_projection_meta
+from app.services.session_transcript_store import (
+    append_projection_entries_atomically,
+    get_projection_meta,
+    replace_projection_atomically,
+)
 
 
 async def _open_db(path: Path) -> SQLDatabaseEngine:
@@ -192,6 +196,22 @@ def test_projection_scale_benchmark_100_1000_12500(tmp_path: Path):
                 print(f"SCALE n={n:5d} | backfill={bf_ms:6.1f}ms | restart_cold_open={cold_ms:5.2f}ms | older_page={p2_ms:5.2f}ms")
 
                 if n == 12500:
+                    # Full page-by-page traversal over all 12,500 entries (0 gaps, 0 dupes).
+                    collected = [line["content"] for line in p1["lines"]]
+                    cur = p1["next_before_seq"]
+                    snap = p1["snapshot_total"]
+                    ver = p1["projection_version"]
+                    while cur is not None:
+                        pg = await load_session_transcript(
+                            db2, session_id=sid, limit=250, before_seq=cur, through_seq=snap, projection_version=ver
+                        )
+                        assert pg["projection_stale"] is False
+                        collected = [line["content"] for line in pg["lines"]] + collected
+                        cur = pg["next_before_seq"]
+                    assert len(collected) == 12500
+                    assert collected[0] == "M0" and collected[-1] == "M12499"
+                    assert len(set(collected)) == 12500
+
                     # Measure incremental APPEND of 1 completed turn with tool call/result.
                     rid = "r_inc_new"
                     f = dict(user_id="default_user", session_id=sid, agent_id="root", root_run_id=rid)
@@ -314,6 +334,54 @@ def test_incremental_append_and_fallback_edge_cases(tmp_path: Path, monkeypatch)
             res5 = await load_session_transcript(db, session_id=sid, limit=50)
             assert res5["lines"][-1]["tools"][0]["output"] == "LATE_RESULT"
             assert res5["lines"][-1]["tools"][0]["status"] == "completed"
+        finally:
+            await db._engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_same_session_concurrent_writers_and_cas_guard(tmp_path: Path):
+    """Concurrent writers on the same session must never regress metadata backwards."""
+
+    async def exercise():
+        db = await _open_db(tmp_path / "cas.db")
+        try:
+            sid = "sess_cas"
+            # Newer writer commits action_count=5, ns=500.
+            await replace_projection_atomically(
+                db._engine, sid, [{"id": f"m{i}", "content": f"M{i}"} for i in range(5)],
+                action_count=5, last_action_id="a5", last_action_ns=500, pending_sig="", version_token="5:a5:500",
+            )
+            # Stale rebuild (action_count=2, ns=200) must be ignored and keep epoch/watermark intact.
+            await replace_projection_atomically(
+                db._engine, sid, [{"id": "m0", "content": "STALE"}],
+                action_count=2, last_action_id="a2", last_action_ns=200, pending_sig="", version_token="2:a2:200",
+            )
+            meta = await get_projection_meta(db._engine, sid)
+            assert meta is not None and meta["action_count"] == 5 and meta["visible_count"] == 5
+
+            # Two concurrent incremental appends targeting the exact same expected watermark:
+            # exactly one wins CAS, the other returns False without corrupting rows.
+            r1, r2 = await asyncio.gather(
+                append_projection_entries_atomically(
+                    db._engine, sid, [{"id": "m5", "content": "M5"}],
+                    start_seq=5, action_count=6, last_action_id="a6a", last_action_ns=600,
+                    pending_sig="", version_token="6:a6a:600", visible_count=5,
+                    expected_action_count=5, expected_last_action_id="a5",
+                    expected_last_action_ns=500, expected_pending_sig="",
+                ),
+                append_projection_entries_atomically(
+                    db._engine, sid, [{"id": "m5b", "content": "M5B"}],
+                    start_seq=5, action_count=6, last_action_id="a6b", last_action_ns=601,
+                    pending_sig="", version_token="6:a6b:601", visible_count=5,
+                    expected_action_count=5, expected_last_action_id="a5",
+                    expected_last_action_ns=500, expected_pending_sig="",
+                ),
+            )
+            assert sorted([r1, r2]) == [False, True]
+            meta2 = await get_projection_meta(db._engine, sid)
+            assert meta2 is not None and meta2["action_count"] == 6 and meta2["visible_count"] == 6
+            assert meta2["structure_epoch"] == meta["structure_epoch"]
         finally:
             await db._engine.dispose()
 

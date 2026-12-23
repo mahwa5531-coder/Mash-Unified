@@ -48,8 +48,8 @@ def test_snapshot_cursor_pagination_stable_under_concurrent_append(tmp_path: Pat
             ))
             await db.create(AgentRunActionModel.create_run_end(run_id="r2", status="ok", user_id=key.user_id, session_id=sid, agent_id=key.agent_id, root_run_id="r2"))
 
-            # Using original snapshot cursor returns exact non-overlapping MSG_02..MSG_05
-            # AND flags projection_stale because the ledger changed.
+            # Using original snapshot cursor returns exact non-overlapping MSG_02..MSG_05.
+            # Append-only growth preserves structure_epoch so older snapshot stays VALID (projection_stale=False).
             p2 = await load_session_transcript(
                 db, session_id=sid, limit=4,
                 before_seq=p1["next_before_seq"],
@@ -59,7 +59,8 @@ def test_snapshot_cursor_pagination_stable_under_concurrent_append(tmp_path: Pat
             assert [l["content"] for l in p2["lines"]] == ["MSG_02", "MSG_03", "MSG_04", "MSG_05"]
             assert p2["next_before_seq"] == 2
             assert p2["has_more"] is True
-            assert p2["projection_stale"] is True
+            assert p2["projection_stale"] is False
+            assert p2["projection_version"] == p1["projection_version"]
 
             # Final page returns MSG_00..MSG_01 and terminates cleanly.
             p3 = await load_session_transcript(
@@ -101,15 +102,19 @@ def test_cache_invalidates_on_undo_and_preserves_display_on_compaction(tmp_path:
             ))
             v2 = await load_session_transcript(db, session_id=sid, limit=10)
             assert [l["content"] for l in v2["lines"]] == ["U1", "A1", "U2", "A2"]
-            assert v2["projection_version"] != v1["projection_version"]
+            # Compaction REPLACE does not mutate visible history -> structure_epoch stays stable.
+            assert v2["projection_version"] == v1["projection_version"]
 
-            # UNDO must immediately invalidate the cache and drop run_2.
+            # UNDO mutates visible history -> rebuilds and bumps structure_epoch (projection_stale=True).
             await AgentRunActionService(engine=db).persist_undo(
                 key=key, run_id="undo_1", root_run_id="undo_1", undo_before_run_id="run_2"
             )
-            v3 = await load_session_transcript(db, session_id=sid, limit=10)
+            v3 = await load_session_transcript(
+                db, session_id=sid, limit=10, projection_version=v2["projection_version"]
+            )
             assert [l["content"] for l in v3["lines"]] == ["U1", "A1"]
             assert v3["projection_version"] != v2["projection_version"]
+            assert v3["projection_stale"] is True
         finally:
             await db._engine.dispose()
 
