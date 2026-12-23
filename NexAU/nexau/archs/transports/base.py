@@ -417,6 +417,12 @@ class TransportBase[TTransportConfig](ABC):
                         )
                         terminal_events[:] = [existing_error or RunErrorEvent(run_id=actual_run_id, message=str(exc))]
                     finally:
+                        # Drain any call_soon_threadsafe events queued right before
+                        # Agent.run_async returned so terminal events stay last.
+                        try:
+                            await asyncio.sleep(0)
+                        except asyncio.CancelledError:
+                            pass
                         # Publish terminal events only after Agent.run_async has
                         # released its lock and completed its persistence work.
                         for event in terminal_events:

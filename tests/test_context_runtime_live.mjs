@@ -70,13 +70,21 @@ async function runDesktop(env) {
   const roaming = path.join(home, 'roaming');
   const local = path.join(home, 'local');
   for (const dir of [userData, roaming, local]) fs.mkdirSync(dir, { recursive: true });
+  const electronExe = path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe');
+  assert.ok(fs.existsSync(electronExe), 'Electron binary missing at ' + electronExe);
+  const desktopEnv = {
+    ...env, NODE_ENV: 'test', USERPROFILE: home, HOME: home, APPDATA: roaming, LOCALAPPDATA: local,
+    PYTHONUSERBASE: process.env.PYTHONUSERBASE || path.join(process.env.APPDATA || '', 'Python'),
+  };
+  delete desktopEnv.ELECTRON_RUN_AS_NODE;
   const desktop = await _electron.launch({
-    executablePath: path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe'),
-    args: [path.join(root, 'tests', 'context_runtime_desktop_main.cjs'), '--user-data-dir=' + userData],
-    env: {
-      ...env, NODE_ENV: 'test', USERPROFILE: home, HOME: home, APPDATA: roaming, LOCALAPPDATA: local,
-      PYTHONUSERBASE: process.env.PYTHONUSERBASE || path.join(process.env.APPDATA || '', 'Python'),
-    },
+    executablePath: electronExe,
+    args: [
+      path.join(root, 'tests', 'context_runtime_desktop_main.cjs'),
+      '--user-data-dir=' + userData,
+      ...(process.env.CI ? ['--no-sandbox', '--disable-gpu-sandbox', '--disable-dev-shm-usage'] : []),
+    ],
+    env: desktopEnv,
     timeout: 60000,
   });
   try {
