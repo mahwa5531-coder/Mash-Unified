@@ -12,6 +12,7 @@ import { buildTurnArtifactMap, syncSessionSwitchingState } from './streamEventPa
 import { executeToolApproval } from './streamToolManager';
 import { prepareSteerTurn, prepareTurnMessages, resolveActiveSession, stopSessionStream, executeSessionUndo, runChatStream } from './streamRetryManager';
 import { syncAuthUsage } from '@/services/auth';
+import { createStreamProgress } from '@/services/stream';
 import type { PermissionMode } from '../components/composer/PermissionModeSelector';
 
 interface UseChatStreamOptions {
@@ -86,14 +87,14 @@ export function useChatStream({
     });
   }, []);
 
-  const handleSendMessage = async (textToSend?: string, isRetry = false, isImmediate = false, targetSessionId?: string, isResume = false) => {
+  const handleSendMessage = async (textToSend?: string, isRetry = false, isImmediate = false, targetSessionId?: string, isResume = false, isReattach = false) => {
     const rawText = textToSend !== undefined ? textToSend : inputPrompt;
-    if (!rawText.trim() && !isResume) return;
+    if (!rawText.trim() && !isResume && !isReattach) return;
     const userText = rawText.trim();
     if (textToSend === undefined) handleSetInputPrompt('');
 
     const { activeSid, isNewSession, title } = resolveActiveSession(
-      targetSessionId, activeSessionIdRef.current, sessionId, userText, isRetry || isResume, onSessionCreated, sessionRepo
+      targetSessionId, activeSessionIdRef.current, sessionId, userText, isRetry || isResume || isReattach, onSessionCreated, sessionRepo
     );
     if (!activeSid) return;
     if (!targetSessionId || targetSessionId === activeSessionIdRef.current || !activeSessionIdRef.current) {
@@ -101,7 +102,7 @@ export function useChatStream({
     }
     const targetSession = getOrCreateSessionState(activeSid);
 
-    if (targetSession.isStreaming && !isRetry && !isImmediate && !isResume) {
+    if (targetSession.isStreaming && !isRetry && !isImmediate && !isResume && !isReattach) {
       targetSession.queuedMessages = [...(targetSession.queuedMessages || []), userText];
       persistSessionQueue(activeSid, targetSession.queuedMessages);
       if (activeSid === activeSessionIdRef.current) steering.setQueuedMessages([...targetSession.queuedMessages]);
@@ -112,22 +113,31 @@ export function useChatStream({
     targetSession.isQueuePaused = false;
 
     let currentTurnId = targetSession.activeTurnId || `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    if (!isResume) {
+    if (!isResume && !isReattach) {
       currentTurnId = `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       targetSession.activeTurnId = currentTurnId;
       targetSession.chatMessages = prepareSteerTurn(targetSession.chatMessages);
     }
 
     const { updatedMessages, targetTurnId } = prepareTurnMessages(targetSession.chatMessages, {
-      isResume, isRetry, userText, turnId: currentTurnId, activeSid,
+      isResume: isResume || isReattach, isRetry, userText, turnId: currentTurnId, activeSid,
     });
     targetSession.chatMessages = updatedMessages;
     targetSession.activeTurnId = targetTurnId;
-    if (!isResume && !isRetry) {
+    if (!isResume && !isRetry && !isReattach) {
       targetSession.loadedRawCount += 2;
       targetSession.totalHistoryCount += 2;
       if (!targetSession.isHistoryLoaded && targetSession.chatMessages.length === 2) targetSession.isHistoryLoaded = true;
     }
+
+    if (!isReattach) {
+      targetSession.activeClientRequestId = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `req_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+      targetSession.lastStreamEventSeq = 0;
+      targetSession.streamProgress = createStreamProgress(targetSession.activeClientRequestId);
+    }
+    targetSession.streamProgress ||= createStreamProgress(targetSession.activeClientRequestId);
 
     targetSession.wasUserAborted = false;
     targetSession.isStreaming = true;
@@ -147,6 +157,10 @@ export function useChatStream({
     await runChatStream(activeSid, userText, {
       turnId: targetTurnId,
       isResume,
+      isReattach,
+      clientRequestId: targetSession.activeClientRequestId,
+      afterEventSeq: targetSession.lastStreamEventSeq || 0,
+      streamProgress: targetSession.streamProgress,
       signal: targetSession.abortController.signal,
       scheduleFlush,
       flushBuffer: () => flushActiveStreamBuffer(activeSid),
@@ -154,6 +168,9 @@ export function useChatStream({
       onStreamEnd: () => {
         if (activeSid === activeSessionIdRef.current) setIsStreaming(false);
         void syncAuthUsage();
+      },
+      onStreamSequence: (seq) => {
+        targetSession.lastStreamEventSeq = Math.max(targetSession.lastStreamEventSeq || 0, seq);
       },
       scrollToBottom: () => {}, // Virtuoso followOutput manages stream following natively; no manual scrollTop yanking
       onAutoDispatchQueue: (msg) => handleSendMessage(msg, false, false, activeSid),
@@ -246,8 +263,8 @@ export function useChatStream({
     [sessionId, dispatchSendMessage]
   );
 
-  const send = useCallback((textToSend?: string, isRetry = false, isImmediate = false, targetSessionId?: string, isResume = false) => {
-    return handleSendMessageRef.current?.(textToSend, isRetry, isImmediate, targetSessionId, isResume);
+  const send = useCallback((textToSend?: string, isRetry = false, isImmediate = false, targetSessionId?: string, isResume = false, isReattach = false) => {
+    return handleSendMessageRef.current?.(textToSend, isRetry, isImmediate, targetSessionId, isResume, isReattach);
   }, []);
 
   return {

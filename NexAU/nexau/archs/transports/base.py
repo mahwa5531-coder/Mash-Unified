@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,6 +30,58 @@ if TYPE_CHECKING:
     from nexau.archs.main_sub.config import AgentConfig
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _StreamRun:
+    """One runtime-owned run with replayable events for transient SSE loss.
+
+    The record is deliberately transport-local: the Agent and session history
+    remain the source of execution and conversation state. This only keeps a
+    bounded event window so another HTTP subscriber can attach to a live run.
+    """
+
+    run_id: str
+    user_id: str
+    session_id: str
+    events: list[tuple[int, Event]] = field(default_factory=list)
+    next_sequence: int = 1
+    event_bytes: int = 0
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    done: bool = False
+    task: asyncio.Task[None] | None = None
+    created_at: float = field(default_factory=time.monotonic)
+    finished_at: float | None = None
+    subscribers: int = 0
+
+    def publish(self, event: Event, *, limit: int = 4096, byte_limit: int = 8 * 1024 * 1024) -> int:
+        previous_bytes = self.event_bytes
+        sequence = self.next_sequence
+        if hasattr(event, "model_copy"):
+            event = event.model_copy(update={"stream_seq": sequence})
+        self.events.append((sequence, event))
+        self.next_sequence += 1
+        try:
+            event_size = len(event.model_dump_json().encode("utf-8"))
+        except Exception:
+            event_size = 1024
+        self.event_bytes += event_size
+        while self.events and (len(self.events) > limit or self.event_bytes > byte_limit):
+            self.drop_oldest()
+        self.changed.set()
+        return self.event_bytes - previous_bytes
+
+    def drop_oldest(self) -> int:
+        """Drop the oldest retained event and return its estimated payload bytes."""
+        if not self.events:
+            return 0
+        _old_seq, oldest = self.events.pop(0)
+        try:
+            event_size = len(oldest.model_dump_json().encode("utf-8"))
+        except Exception:
+            event_size = 1024
+        self.event_bytes -= event_size
+        return event_size
 
 
 class TransportBase[TTransportConfig](ABC):
@@ -62,6 +117,7 @@ class TransportBase[TTransportConfig](ABC):
         default_agent_config: AgentConfig,
         lock_ttl: float = 30.0,
         heartbeat_interval: float = 10.0,
+        stream_replay_bytes_limit: int = 32 * 1024 * 1024,
     ):
         """Initialize transport base.
 
@@ -87,6 +143,12 @@ class TransportBase[TTransportConfig](ABC):
         # key: (user_id, session_id, agent_id)
         self._running_agents: dict[tuple[str, str, str], Agent] = {}
         self._running_agents_lock = asyncio.Lock()
+        # Agent task ownership stays in the runtime. These records only keep a
+        # bounded event window so an SSE subscriber can reconnect to that task.
+        self._stream_runs: dict[str, _StreamRun] = {}
+        self._stream_runs_lock = asyncio.Lock()
+        self._stream_replay_bytes_limit = max(1, stream_replay_bytes_limit)
+        self._stream_replay_bytes = 0
 
     @staticmethod
     def _recursively_apply_middlewares(
@@ -129,10 +191,10 @@ class TransportBase[TTransportConfig](ABC):
             cfg.tools = saved_tools
             cfg.sub_agents = saved_sub_agents
 
-        # Assign stateful objects to the copy (shallow - should be shared, not duplicated)
+        # Middleware may hold session-specific runtime, callbacks and budgets.
         cfg_copy.tracers = saved_tracers
         cfg_copy.resolved_tracer = saved_resolved_tracer
-        cfg_copy.middlewares = list(saved_middlewares) if saved_middlewares else []
+        cfg_copy.middlewares = [middleware.fork_for_run() for middleware in saved_middlewares] if saved_middlewares else []
         cfg_copy.tools = list(saved_tools) if saved_tools else []
 
         # Add new middlewares
@@ -183,6 +245,9 @@ class TransportBase[TTransportConfig](ABC):
             agent_config: Optional agent configuration (uses default if None)
             session_id: Optional session ID (creates new if None)
             context: Optional context dict to merge with session context
+            run_id: Stable identity used to find this run when a stream reconnects
+            after_event_seq: Replay only events with a larger stream sequence
+            reattach: Reject creation if the original run is no longer available
 
         Returns:
             Agent response string
@@ -239,6 +304,9 @@ class TransportBase[TTransportConfig](ABC):
         session_id: str | None = None,
         context: dict[str, Any] | None = None,
         variables: ContextValue | None = None,
+        run_id: str | None = None,
+        after_event_seq: int = 0,
+        reattach: bool = False,
     ) -> AsyncGenerator[Event]:
         """Handle a streaming request.
 
@@ -259,115 +327,192 @@ class TransportBase[TTransportConfig](ABC):
         """
         start_time = datetime.now()
         logger.info("handle_streaming_request (user_id: %s, session_id: %s)", user_id, session_id or "new")
-
-        # Generate session_id if not provided
         if session_id is None:
             from nexau.archs.session.id_generator import generate_session_id
 
             session_id = generate_session_id()
+        if after_event_seq < 0:
+            raise ValueError("after_event_seq must be non-negative")
 
-        # Apply middlewares with streaming enabled
-        event_queue: asyncio.Queue[Event] = asyncio.Queue()
-        events_mw = AgentEventsMiddleware(session_id=session_id, on_event=event_queue.put_nowait)
-        config_with_middlewares = self._recursively_apply_middlewares(
-            agent_config or self._default_agent_config,
-            events_mw,
-            enable_stream=True,
-        )
+        # Serialize lookup and setup so concurrent reconnects cannot create two
+        # agents for the same client request while the first Agent is starting.
+        async with self._stream_runs_lock:
+            self._prune_stream_runs()
+            run = self._stream_runs.get(run_id) if run_id else None
+            if run is not None:
+                if run.user_id != user_id or run.session_id != session_id:
+                    raise ValueError("run_id is already associated with another user or session")
+            else:
+                if reattach:
+                    raise ValueError("Stream replay state expired; reload session history before continuing.")
+                if run_id and after_event_seq > 0:
+                    raise ValueError("Stream replay window expired; reload session history before continuing.")
+                from nexau.archs.session.id_generator import generate_run_id
 
-        # Create agent natively on the event loop via async factory
-        agent: Agent = await Agent.create(
-            config=config_with_middlewares,
-            session_manager=self._session_manager,
-            user_id=user_id,
-            session_id=session_id,
-            variables=variables,
-        )
+                actual_run_id = run_id or generate_run_id()
+                run = _StreamRun(run_id=actual_run_id, user_id=user_id, session_id=session_id)
+                self._stream_runs[actual_run_id] = run
+                terminal_events: list[Event] = []
+                event_loop = asyncio.get_running_loop()
+                event_loop_thread = threading.get_ident()
 
-        # RFC-0001 Phase 4: agent
-        agent_key = (user_id, session_id, agent.agent_id)
-        async with self._running_agents_lock:
-            self._running_agents[agent_key] = agent
-
-        async def run_agent() -> str:
-            try:
-                return cast(str, await agent.run_async(message=message, context=context, variables=variables))
-            except Exception as exc:
-                logger.error("Unhandled exception in agent run (session_id: %s): %s", session_id, exc, exc_info=True)
-                from nexau.archs.llm.llm_aggregators.events import RunErrorEvent
-
-                event_queue.put_nowait(
-                    RunErrorEvent(
-                        run_id=getattr(agent, "run_id", None) or f"run_err_{session_id[:8]}",
-                        message=str(exc),
-                    )
-                )
-                raise
-
-        agent_task = asyncio.create_task(run_agent())
-        deferred_terminal_events: list[Event] = []
-
-        def _is_terminal_event(ev: Event) -> bool:
-            ev_type = getattr(ev, "type", None)
-            return getattr(ev_type, "value", ev_type) in ("RUN_FINISHED", "RUN_ERROR")
-
-        try:
-            # Stream events from queue, holding back RUN_FINISHED / RUN_ERROR until
-            # agent_task (and agent_lock.__aexit__) has completely released the session lock.
-            while not agent_task.done():
-                try:
-                    event = await asyncio.wait_for(event_queue.get(), timeout=0.1)
-                    if _is_terminal_event(event):
-                        deferred_terminal_events.append(event)
+                def publish_on_loop(event: Event) -> None:
+                    event_type = getattr(getattr(event, "type", None), "value", getattr(event, "type", None))
+                    if event_type in ("RUN_FINISHED", "RUN_ERROR"):
+                        terminal_events.append(event)
                     else:
-                        yield event
-                except TimeoutError:
+                        self._publish_stream_event(run, event)
+
+                def publish_event(event: Event) -> None:
+                    # Before/after-model middleware can run in asyncio.to_thread.
+                    # Keep replay state and asyncio wakeups on the owning loop.
+                    if threading.get_ident() == event_loop_thread:
+                        publish_on_loop(event)
+                    else:
+                        event_loop.call_soon_threadsafe(publish_on_loop, event)
+
+                events_mw = AgentEventsMiddleware(session_id=session_id, on_event=publish_event)
+                config_with_middlewares = self._recursively_apply_middlewares(
+                    agent_config or self._default_agent_config,
+                    events_mw,
+                    enable_stream=True,
+                )
+                try:
+                    agent: Agent = await Agent.create(
+                        config=config_with_middlewares,
+                        session_manager=self._session_manager,
+                        user_id=user_id,
+                        session_id=session_id,
+                        variables=variables,
+                    )
+                except BaseException:
+                    self._stream_runs.pop(actual_run_id, None)
+                    raise
+
+                agent_key = (user_id, session_id, agent.agent_id)
+                async with self._running_agents_lock:
+                    self._running_agents[agent_key] = agent
+
+                async def run_agent() -> None:
+                    try:
+                        await agent.run_async(
+                            message=message,
+                            context=context,
+                            variables=variables,
+                            run_id=actual_run_id,
+                        )
+                    except asyncio.CancelledError:
+                        from nexau.archs.llm.llm_aggregators.events import RunErrorEvent
+
+                        terminal_events[:] = [RunErrorEvent(run_id=actual_run_id, message="Run cancelled")]
+                    except Exception as exc:
+                        logger.error("Unhandled exception in agent run (session_id: %s): %s", session_id, exc, exc_info=True)
+                        from nexau.archs.llm.llm_aggregators.events import RunErrorEvent
+
+                        # An after-agent hook may already have reported the failure.
+                        # Publish one terminal event, after persistence and cleanup.
+                        existing_error = next(
+                            (event for event in terminal_events if getattr(event.type, "value", event.type) == "RUN_ERROR"),
+                            None,
+                        )
+                        terminal_events[:] = [existing_error or RunErrorEvent(run_id=actual_run_id, message=str(exc))]
+                    finally:
+                        # Publish terminal events only after Agent.run_async has
+                        # released its lock and completed its persistence work.
+                        for event in terminal_events:
+                            self._publish_stream_event(run, event)
+                        run.done = True
+                        run.finished_at = time.monotonic()
+                        run.changed.set()
+                        async with self._running_agents_lock:
+                            self._running_agents.pop(agent_key, None)
+
+                run.task = asyncio.create_task(run_agent())
+
+        cursor = after_event_seq
+        if cursor >= run.next_sequence:
+            raise ValueError("after_event_seq is ahead of the run's event stream")
+        if reattach and run.done and cursor == run.next_sequence - 1:
+            # A client may have received the terminal event before disconnecting.
+            # Return the outcome so it does not retry an already completed stream.
+            if run.events:
+                last_event = run.events[-1][1]
+                event_type = getattr(getattr(last_event, "type", None), "value", getattr(last_event, "type", None))
+                if event_type in ("RUN_FINISHED", "RUN_ERROR"):
+                    yield last_event
+                    return
+            from nexau.archs.llm.llm_aggregators.events import RunErrorEvent
+
+            yield RunErrorEvent(run_id=run.run_id, message="Run has ended; reload session history before continuing.")
+            return
+        run.subscribers += 1
+        try:
+            while True:
+                run.changed.clear()
+                if cursor < run.next_sequence - 1 and (
+                    not run.events or cursor < run.events[0][0] - 1
+                ):
+                    from nexau.archs.llm.llm_aggregators.events import RunErrorEvent
+
+                    yield RunErrorEvent(
+                        run_id=run.run_id,
+                        message="Stream replay window expired; reload session history.",
+                    )
+                    return
+                available = [(seq, event) for seq, event in run.events if seq > cursor]
+                for seq, event in available:
+                    cursor = seq
+                    yield event
+                if available:
+                    # A subscriber may have been suspended at yield while new
+                    # events arrived and another subscriber cleared the signal.
                     continue
-
-            try:
-                await agent_task
-            except Exception:
-                pass
-
-            # Drain remaining events before emitting any deferred terminal event
-            while not event_queue.empty():
-                rem_event = event_queue.get_nowait()
-                if _is_terminal_event(rem_event):
-                    deferred_terminal_events.append(rem_event)
-                else:
-                    yield rem_event
-
-            async with self._running_agents_lock:
-                self._running_agents.pop(agent_key, None)
-
-            for term_event in deferred_terminal_events:
-                yield term_event
-
+                if run.done and cursor >= run.next_sequence - 1:
+                    return
+                await run.changed.wait()
         finally:
-            # Prevent background token leak if client disconnected or stream cancelled
-            if not agent_task.done():
-                logger.info("Stream interrupted or client disconnected; terminating agent (session_id: %s)", session_id)
-                try:
-                    await agent.stop(force=True)
-                except Exception as e:
-                    logger.warning("Error stopping agent on stream disconnect: %s", e)
-                agent_task.cancel()
-                try:
-                    await agent_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-            elif not agent_task.cancelled():
-                # Retrieve task exception so asyncio does not treat it as an unretrieved defect
-                exc = agent_task.exception()
-                if exc:
-                    logger.debug("Retrieved completed agent_task exception: %s", exc)
+            run.subscribers -= 1
+            duration = (datetime.now() - start_time).total_seconds()
+            logger.info(
+                "handle_streaming_request subscriber ended in %.2fs (session_id: %s, run_id: %s)",
+                duration,
+                session_id,
+                run.run_id,
+            )
 
-            # RFC-0001 Phase 4: cleanup running agent tracking
-            async with self._running_agents_lock:
-                self._running_agents.pop(agent_key, None)
+    async def has_stream_run(self, *, run_id: str, user_id: str, session_id: str) -> bool:
+        """Check for a replayable run without creating or stopping an agent."""
+        async with self._stream_runs_lock:
+            self._prune_stream_runs()
+            run = self._stream_runs.get(run_id)
+            if run is not None and (run.user_id != user_id or run.session_id != session_id):
+                raise ValueError("run_id is already associated with another user or session")
+            return run is not None
 
-        duration = (datetime.now() - start_time).total_seconds()
-        logger.info("handle_streaming_request completed in %.2fs (session_id: %s)", duration, session_id)
+    def _prune_stream_runs(self, *, retention_seconds: float = 600.0) -> None:
+        """Drop completed event windows after the reconnect retention period."""
+        now = time.monotonic()
+        stale = [
+            run_id
+            for run_id, run in self._stream_runs.items()
+            if run.done and run.subscribers == 0 and run.finished_at is not None
+            and now - run.finished_at > retention_seconds
+        ]
+        for run_id in stale:
+            run = self._stream_runs.pop(run_id, None)
+            if run is not None:
+                self._stream_replay_bytes -= run.event_bytes
+
+    def _publish_stream_event(self, run: _StreamRun, event: Event) -> None:
+        """Append an event and enforce the process-wide replay payload budget."""
+        self._stream_replay_bytes += run.publish(event)
+        while self._stream_replay_bytes > self._stream_replay_bytes_limit:
+            candidates = [candidate for candidate in self._stream_runs.values() if candidate.events]
+            if not candidates:
+                self._stream_replay_bytes = 0
+                return
+            oldest = min(candidates, key=lambda candidate: candidate.created_at)
+            self._stream_replay_bytes -= oldest.drop_oldest()
 
     async def handle_stop_request(
         self,

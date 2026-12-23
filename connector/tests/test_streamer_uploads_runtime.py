@@ -305,6 +305,10 @@ async def test_transports_base_empty_llm_response():
     transport = TransportBase.__new__(DummyTransport)
     transport._running_agents = {}
     transport._running_agents_lock = asyncio.Lock()
+    transport._stream_runs = {}
+    transport._stream_runs_lock = asyncio.Lock()
+    transport._stream_replay_bytes = 0
+    transport._stream_replay_bytes_limit = 32 * 1024 * 1024
     transport._default_agent_config = MagicMock()
     transport._session_manager = MagicMock()
 
@@ -325,7 +329,7 @@ async def test_transports_base_empty_llm_response():
                     message="hello",
                 )
             ]
-            raw_types = [str(getattr(e, "type", "")) for e in raw_events]
+            raw_types = [getattr(e.type, "value", e.type) for e in raw_events]
             assert any("RUN_ERROR" in t for t in raw_types)
 
             sse_events = []

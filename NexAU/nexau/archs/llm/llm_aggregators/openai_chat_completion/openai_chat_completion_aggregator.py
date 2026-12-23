@@ -112,6 +112,7 @@ class OpenAIChatCompletionAggregator(Aggregator[ChatCompletionChunk, ChatComplet
         self._on_event = on_event
         self._run_id = run_id
         self._choice_aggregators: dict[int, _ChoiceAggregator] = {}
+        self._finished_choices: set[int] = set()
         # Initialize _value with empty ChatCompletion (minus choices which are built later)
         self._value = ChatCompletion(
             id="",
@@ -136,6 +137,8 @@ class OpenAIChatCompletionAggregator(Aggregator[ChatCompletionChunk, ChatComplet
 
         # Process each choice in the chunk
         for choice in (item.choices or []):
+            if choice.finish_reason is not None:
+                self._finished_choices.add(choice.index)
             aggregator = self._choice_aggregators.setdefault(
                 choice.index,
                 _ChoiceAggregator(
@@ -146,6 +149,11 @@ class OpenAIChatCompletionAggregator(Aggregator[ChatCompletionChunk, ChatComplet
                 ),
             )
             aggregator.aggregate(choice)
+
+    @property
+    def is_complete(self) -> bool:
+        """Whether every observed choice received a finish reason."""
+        return bool(self._choice_aggregators) and self._choice_aggregators.keys() <= self._finished_choices
 
     def build(self) -> ChatCompletion:
         """
@@ -207,6 +215,7 @@ class OpenAIChatCompletionAggregator(Aggregator[ChatCompletionChunk, ChatComplet
         without creating a new instance.
         """
         self._choice_aggregators.clear()
+        self._finished_choices.clear()
         # Reset _value to initial state
         self._value = ChatCompletion(
             id="",

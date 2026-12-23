@@ -335,24 +335,26 @@ export function createStreamCallbacks(
         handlers.onToolCallRender();
       }
     },
-    onRetryAttempt: (attempt: number) => {
+    onRetryAttempt: (attempt: number, source: 'provider' | 'connection' = 'connection') => {
       const s = sessionStore.get(activeSid);
       if (!s) return;
-      // Discard uncommitted partial stream buffers from the aborted attempt
-      s.tokenBuffer = "";
-      s.thoughtBuffer = "";
+      // Only a new provider attempt replaces its uncommitted output.
+      if (source === 'provider') {
+        s.tokenBuffer = "";
+        s.thoughtBuffer = "";
+      }
       const idx = findTargetAssistantIdx(s.chatMessages, resolveTurnId(s));
       if (idx >= 0) {
         const next = [...s.chatMessages];
         const target = { ...next[idx] };
         target.retryAttempt = attempt > 0 ? attempt : undefined;
-        if (attempt > 1) {
+        if (source === 'provider' && attempt > 0) {
           // Provider retry initiated: strip partial uncommitted text step + any transient compaction pill and clear in-flight content
           if (Array.isArray(target.steps)) {
-            target.steps = target.steps.filter((st: any) => !(st.type === "text" && st.status === "running") && !String(st?.id || '').startsWith('compaction_') && st?.name !== 'compaction');
+            target.steps = target.steps.filter((st: any) => st.status !== 'running' && !String(st?.id || '').startsWith('compaction_') && st?.name !== 'compaction');
           }
           if (Array.isArray(target.tools)) {
-            target.tools = target.tools.filter((t: any) => !String(t?.id || '').startsWith('compaction_') && t?.name !== 'compaction');
+            target.tools = target.tools.filter((t: any) => t.status !== 'running' && !String(t?.id || '').startsWith('compaction_') && t?.name !== 'compaction');
           }
           target.content = "";
         }

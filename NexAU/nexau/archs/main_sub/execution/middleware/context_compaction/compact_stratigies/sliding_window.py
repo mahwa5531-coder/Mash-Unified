@@ -420,6 +420,8 @@ class SlidingWindowCompaction:
                 logger.warning(f"[SlidingWindowCompaction] Async chunk {i + 1}/{len(chunks)} failed: {e}")
 
         if failed_chunks:
+            if len(failed_chunks) == len(chunks):
+                raise RuntimeError("All async chunk summaries failed")
             raise RuntimeError(
                 f"Incomplete async chunked summarization: {len(failed_chunks)}/{len(chunks)} chunks failed ({failed_chunks})"
             )
@@ -537,6 +539,8 @@ class SlidingWindowCompaction:
                 logger.warning(f"[SlidingWindowCompaction] Chunk {i + 1}/{len(chunks)} failed: {e}")
 
         if failed_chunks:
+            if len(failed_chunks) == len(chunks):
+                raise RuntimeError("All chunk summaries failed")
             raise RuntimeError(
                 f"Incomplete chunked summarization: {len(failed_chunks)}/{len(chunks)} chunks failed ({failed_chunks})"
             )

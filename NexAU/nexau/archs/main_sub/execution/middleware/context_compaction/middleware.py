@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -104,12 +105,15 @@ class ContextCompactionMiddleware(Middleware):
             **kwargs: Configuration parameters validated by CompactionConfig.
                      All configuration including strategies should be passed via kwargs.
         """
+        self._initial_config_kwargs = deepcopy(kwargs)
         # Initialize statistics
         self._compact_count = 0
         self._total_messages_removed = 0
         self._event_emitter: Callable[[Any], None] | None = None
         self._session_id: str | None = None
         self._global_storage: Any | None = None
+        self._runtime_llm_config: LLMConfig | None = None
+        self._runtime_openai_client: Any | None = None
 
         # RFC-0021: history archive (lazy, )
         self._archive_writer: HistoryArchiveWriter | None = None
@@ -178,6 +182,10 @@ class ContextCompactionMiddleware(Middleware):
             f"emergency_compaction={emergency_name}"
         )
 
+    def fork_for_run(self) -> ContextCompactionMiddleware:
+        """Create fresh compaction state for each agent execution."""
+        return type(self)(token_counter=self.token_counter, **deepcopy(self._initial_config_kwargs))
+
     def set_llm_runtime(
         self,
         llm_config: LLMConfig,
@@ -190,6 +198,8 @@ class ContextCompactionMiddleware(Middleware):
         """Inject the agent LLM runtime used when no standalone summary config is set."""
         self._session_id = session_id
         self._global_storage = global_storage
+        self._runtime_llm_config = llm_config.copy()
+        self._runtime_openai_client = openai_client
 
         # Resolve max_context_tokens: explicit config > agent-level fallback
         if self.max_context_tokens is None and max_context_tokens is not None:
@@ -504,7 +514,8 @@ class ContextCompactionMiddleware(Middleware):
             return None
 
         usage = hook_input.model_response.usage
-        current_tokens = usage.context_used_tokens()
+        # Cache writes are also part of the prompt, even when billed separately.
+        current_tokens = usage.context_used_tokens() + usage.cache_creation_tokens
         if current_tokens > 0:
             return current_tokens
         return usage.total_tokens if usage.total_tokens > 0 else None
@@ -597,6 +608,15 @@ class ContextCompactionMiddleware(Middleware):
             self.max_context_tokens,
         )
         if not should_compact:
+            # A time-only or disabled trigger must not leave an already-over-
+            # budget prompt waiting for a provider error the executor won't send.
+            if current_tokens >= self.max_context_tokens:
+                return self._compact_for_local_budget(
+                    hook_input,
+                    messages,
+                    current_tokens,
+                    trigger_reason="local_context_budget_exhausted",
+                )
             return HookResult.no_changes()
 
         logger.info("[ContextCompactionMiddleware] Pre-call compaction triggered: %s", trigger_reason)
@@ -629,6 +649,17 @@ class ContextCompactionMiddleware(Middleware):
 
         after_tokens = self._estimate_tokens(compacted_messages, tools=hook_input.tools)
 
+        # A regular strategy can shrink the history and still leave it over
+        # the hard request limit. Give the emergency strategy one pass before
+        # the executor refuses the request.
+        if after_tokens is not None and after_tokens >= self.max_context_tokens:
+            return self._compact_for_local_budget(
+                hook_input,
+                messages,
+                current_tokens,
+                trigger_reason="regular_compaction_still_over_context_limit",
+            )
+
         # R-1 Shrink guard BEFORE archive write: rejected compactions never write an archive round.
         has_shrunk = self._has_meaningful_reduction(
             original_count,
@@ -653,22 +684,25 @@ class ContextCompactionMiddleware(Middleware):
                 after_tokens = archived_tokens
         if not has_shrunk:
             logger.info(
-                "[ContextCompactionMiddleware] Pre-call compaction produced no shrinkable savings (%d messages, %s -> %s tokens), skipping ReplaceEvent",
+                "[ContextCompactionMiddleware] Pre-call compaction produced no shrinkable savings "
+                "(%d messages, %s -> %s tokens), skipping ReplaceEvent",
                 original_count,
                 current_tokens,
                 after_tokens,
             )
+            used_fallback = getattr(self.compaction_strategy, "last_compact_used_fallback", False)
             self._emit_compaction_finished(
                 agent_state=hook_input.agent_state,
                 phase="before_model",
                 mode="regular",
-                success=True,
+                success=not used_fallback,
                 trigger_reason=trigger_reason,
                 original_message_count=original_count,
                 compacted_message_count=original_count,
                 original_token_count=current_tokens,
                 compacted_token_count=current_tokens,
-                fallback=False,
+                error="Compaction failed and original context was preserved." if used_fallback else None,
+                fallback=used_fallback,
             )
             return HookResult.no_changes()
 
@@ -714,6 +748,125 @@ class ContextCompactionMiddleware(Middleware):
         )
         return HookResult.with_modifications(messages=compacted_messages, history_event=replace_event)
 
+    def _compact_for_local_budget(
+        self,
+        hook_input: BeforeModelHookInput,
+        messages: list[Message],
+        current_tokens: int,
+        *,
+        trigger_reason: str,
+    ) -> HookResult:
+        """Run emergency summary compaction before the executor blocks an over-limit request."""
+        strategy = self.emergency_compaction_strategy
+        if not self.auto_compact or not self.emergency_compact_enabled or strategy is None:
+            return HookResult.no_changes()
+        if self._runtime_llm_config is None:
+            logger.warning("[ContextCompactionMiddleware] Local emergency compaction has no LLM runtime")
+            return HookResult.no_changes()
+
+        self._emit_compaction_started(
+            agent_state=hook_input.agent_state,
+            phase="before_model",
+            mode="emergency",
+            trigger_reason=trigger_reason,
+            original_message_count=len(messages),
+            original_token_count=current_tokens,
+        )
+        try:
+            params = ModelCallParams(
+                messages=messages,
+                max_tokens=None,
+                force_stop_reason=None,
+                agent_state=hook_input.agent_state,
+                tool_call_mode="structured",
+                tools=hook_input.tools,
+                api_params={},
+                openai_client=self._runtime_openai_client,
+                llm_config=self._runtime_llm_config,
+                retry_attempts=1,
+            )
+            summarize_fn = self._build_emergency_summarize_fn(params)
+            compacted_messages = strategy.compact(messages, summarize_fn=summarize_fn)
+            if self._session_id is not None:
+                for msg in compacted_messages:
+                    if msg.metadata.get("is_compacted") is True or msg.metadata.get("isSummary") is True:
+                        msg.metadata.setdefault("session_id", self._session_id)
+            compacted_tokens = self._estimate_tokens(compacted_messages, tools=hook_input.tools)
+            if (
+                compacted_tokens is None
+                or compacted_tokens >= self.max_context_tokens
+                or not self._has_meaningful_reduction(
+                    len(messages), len(compacted_messages), current_tokens, compacted_tokens
+                )
+            ):
+                raise RuntimeError(
+                    f"local emergency compaction did not get below the context limit ({compacted_tokens}/{self.max_context_tokens})"
+                )
+
+            archived_messages = self._maybe_archive_compaction(
+                agent_state=hook_input.agent_state,
+                messages_before=messages,
+                messages_after=compacted_messages,
+                tokens_before=current_tokens,
+                tokens_after=compacted_tokens,
+                trigger_reason=trigger_reason,
+                strategy_name=f"{strategy.name}:local_budget",
+            )
+            archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
+            if (
+                archived_tokens is not None
+                and archived_tokens < self.max_context_tokens
+                and self._has_meaningful_reduction(
+                    len(messages), len(archived_messages), current_tokens, archived_tokens
+                )
+            ):
+                compacted_messages = archived_messages
+                compacted_tokens = archived_tokens
+        except Exception as exc:
+            self._emit_compaction_finished(
+                agent_state=hook_input.agent_state,
+                phase="before_model",
+                mode="emergency",
+                success=False,
+                trigger_reason=trigger_reason,
+                original_message_count=len(messages),
+                compacted_message_count=None,
+                original_token_count=current_tokens,
+                compacted_token_count=None,
+                error=str(exc),
+            )
+            logger.warning("[ContextCompactionMiddleware] Local emergency compaction failed: %s", exc)
+            return HookResult.no_changes()
+
+        self._compact_count += 1
+        self._total_messages_removed += len(messages) - len(compacted_messages)
+        self._emit_compaction_finished(
+            agent_state=hook_input.agent_state,
+            phase="before_model",
+            mode="emergency",
+            success=True,
+            trigger_reason=trigger_reason,
+            original_message_count=len(messages),
+            compacted_message_count=len(compacted_messages),
+            original_token_count=current_tokens,
+            compacted_token_count=compacted_tokens,
+            fallback=False,
+        )
+        from ...history_events import ReplaceEvent
+
+        history_event = ReplaceEvent(
+            messages=compacted_messages,
+            extra=self._build_compaction_variant(
+                mode="emergency",
+                messages_before=messages,
+                messages_after=compacted_messages,
+                tokens_before=current_tokens,
+                tokens_after=compacted_tokens,
+                strategy_override=strategy.name,
+            ),
+        )
+        return HookResult.with_modifications(messages=compacted_messages, history_event=history_event)
+
     def _build_emergency_summarize_fn(self, params: ModelCallParams) -> Callable[[list[Message], str, int], str]:
         if params.llm_config is None:
             raise RuntimeError("llm_config is required for emergency compaction summarization")
@@ -744,7 +897,7 @@ class ContextCompactionMiddleware(Middleware):
                 agent_state=params.agent_state,
                 tool_call_mode=params.tool_call_mode,
                 tools=None,
-                openai_client=params.openai_client,
+                openai_client=summary_client,
                 shutdown_event=params.shutdown_event,
             )
             text = (response.content or "").strip() if response else ""
@@ -912,7 +1065,10 @@ class ContextCompactionMiddleware(Middleware):
         # If we couldn't get token count from model response, fall back to token_counter
         if current_tokens is None:
             logger.warning("[ContextCompactionMiddleware] No usage information from model response, falling back to token_counter")
-            current_tokens = self.token_counter.count_tokens(messages)
+            current_tokens = self._estimate_tokens(messages, tools=hook_input.tools)
+            if current_tokens is None:
+                logger.warning("[ContextCompactionMiddleware] Token estimation failed, skipping post-call compaction")
+                return HookResult.no_changes()
             logger.info(f"[ContextCompactionMiddleware] Local token estimation: {current_tokens}")
         else:
             logger.info(f"[ContextCompactionMiddleware] Using API-reported token usage: {current_tokens}")
@@ -984,14 +1140,16 @@ class ContextCompactionMiddleware(Middleware):
                 error=str(exc),
             )
             raise
-        compacted_tokens = self._estimate_tokens(compacted_messages)
+        compacted_tokens = self._estimate_tokens(compacted_messages, tools=hook_input.tools)
         compacted_message_count = len(compacted_messages)
 
-        # R-1 Shrink guard BEFORE archive write: rejected compactions never write an archive round.
-        has_shrunk = self._has_meaningful_reduction(
+        # Compare estimates from the same tokenizer. Reported usage can differ
+        # from the local estimate even when the strategy returns unchanged history.
+        original_estimate = self._estimate_tokens(messages, tools=hook_input.tools)
+        has_shrunk = compacted_messages != messages and self._has_meaningful_reduction(
             original_message_count,
             compacted_message_count,
-            current_tokens,
+            original_estimate,
             compacted_tokens,
         )
         if has_shrunk:
@@ -1000,34 +1158,37 @@ class ContextCompactionMiddleware(Middleware):
                 agent_state=hook_input.agent_state,
                 messages_before=messages,
                 messages_after=compacted_messages,
-                tokens_before=current_tokens,
+                tokens_before=original_estimate,
                 tokens_after=compacted_tokens,
                 trigger_reason=trigger_reason,
                 strategy_name=self.compaction_strategy.name,
             )
-            archived_tokens = self._estimate_tokens(archived_messages)
-            if self._has_meaningful_reduction(original_message_count, len(archived_messages), current_tokens, archived_tokens):
+            archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
+            if self._has_meaningful_reduction(original_message_count, len(archived_messages), original_estimate, archived_tokens):
                 compacted_messages = archived_messages
                 compacted_tokens = archived_tokens
                 compacted_message_count = len(compacted_messages)
         if not has_shrunk:
             logger.info(
-                "[ContextCompactionMiddleware] Post-call compaction produced no shrinkable savings (%d messages, %s -> %s tokens), skipping ReplaceEvent",
+                "[ContextCompactionMiddleware] Post-call compaction produced no shrinkable savings "
+                "(%d messages, %s -> %s tokens), skipping ReplaceEvent",
                 original_message_count,
                 current_tokens,
                 compacted_tokens,
             )
+            used_fallback = getattr(self.compaction_strategy, "last_compact_used_fallback", False)
             self._emit_compaction_finished(
                 agent_state=hook_input.agent_state,
                 phase="after_model",
                 mode="regular",
-                success=True,
+                success=not used_fallback,
                 trigger_reason=trigger_reason,
                 original_message_count=original_message_count,
                 compacted_message_count=original_message_count,
                 original_token_count=current_tokens,
                 compacted_token_count=current_tokens,
-                fallback=False,
+                error="Compaction failed and original context was preserved." if used_fallback else None,
+                fallback=used_fallback,
             )
             return HookResult.no_changes()
 
@@ -1045,7 +1206,7 @@ class ContextCompactionMiddleware(Middleware):
             trigger_reason=trigger_reason,
             original_message_count=original_message_count,
             compacted_message_count=compacted_message_count,
-            original_token_count=current_tokens,
+            original_token_count=original_estimate,
             compacted_token_count=compacted_tokens,
             fallback=compaction_used_fallback,
         )
@@ -1059,7 +1220,7 @@ class ContextCompactionMiddleware(Middleware):
                 mode="regular",
                 messages_before=messages,
                 messages_after=compacted_messages,
-                tokens_before=current_tokens,
+                tokens_before=original_estimate,
                 tokens_after=compacted_tokens,
             ),
         )

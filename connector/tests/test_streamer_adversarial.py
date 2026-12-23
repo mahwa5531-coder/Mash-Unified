@@ -152,9 +152,8 @@ async def test_heartbeat_shield_real_15s_unmocked():
 # 2. Client Disconnect Cancellation Tests
 # ==============================================================================
 @pytest.mark.anyio
-async def test_client_disconnect_immediate_triggers_handle_stop_request():
-    """Verify that request.is_disconnected() == True before first read
-    cancels anext_task and invokes agent.handle_stop_request."""
+async def test_client_disconnect_immediate_detaches_without_stopping_agent():
+    """A disconnected subscriber must not issue a second runtime stop request."""
     mock_request = AsyncMock()
     mock_request.is_disconnected.return_value = True
 
@@ -176,17 +175,12 @@ async def test_client_disconnect_immediate_triggers_handle_stop_request():
     with pytest.raises(asyncio.CancelledError, match="Client disconnected"):
         await gen.__anext__()
 
-    mock_agent.handle_stop_request.assert_awaited_once_with(
-        user_id="auditor_user",
-        session_id="sess_discon_001",
-        force=True,
-    )
+    mock_agent.handle_stop_request.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_client_disconnect_mid_stream_triggers_stop():
-    """Verify that client disconnect between chunks cancels the underlying task
-    and invokes agent.handle_stop_request."""
+async def test_client_disconnect_mid_stream_detaches_without_stopping_agent():
+    """A dropped SSE subscriber does not invoke the runtime's explicit stop API."""
     mock_request = AsyncMock()
     # First check: connected; Second check (after 1st yield): disconnected
     mock_request.is_disconnected.side_effect = [False, True]
@@ -222,20 +216,14 @@ async def test_client_disconnect_mid_stream_triggers_stop():
     with pytest.raises(asyncio.CancelledError, match="Client disconnected"):
         await gen.__anext__()
 
-    agent.handle_stop_request.assert_awaited_once_with(
-        user_id="auditor_user",
-        session_id="sess_discon_mid",
-        force=True,
-    )
-    # Allow event loop to process task cancellation unwinding
-    await asyncio.sleep(0.05)
-    assert underlying_cancelled is True, "Underlying agent task must be explicitly cancelled on disconnect"
+    agent.handle_stop_request.assert_not_awaited()
+    # The fake stream models only the subscription iterator; runtime ownership
+    # and continued execution are exercised in NexAU's transport replay tests.
 
 
 @pytest.mark.anyio
-async def test_client_disconnect_via_aclose_generator_exit():
-    """Verify that when consumer calls aclose() (GeneratorExit),
-    the agent's stop/handle_stop_request is invoked cleanly."""
+async def test_client_disconnect_via_aclose_detaches_without_stop_request():
+    """Closing an SSE generator detaches its subscriber without stopping a run."""
     mock_agent = AsyncMock()
 
     async def eternal_stream(**kwargs):
@@ -261,16 +249,12 @@ async def test_client_disconnect_via_aclose_generator_exit():
     # Close the generator prematurely (simulates Starlette client disconnect closing the stream)
     await gen.aclose()
 
-    mock_agent.handle_stop_request.assert_awaited_once_with(
-        user_id="u_exit",
-        session_id="sess_gen_exit",
-        force=True,
-    )
+    mock_agent.handle_stop_request.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_client_disconnect_fallback_to_stop_method():
-    """Verify that if agent lacks handle_stop_request, it falls back to agent.stop()."""
+async def test_client_disconnect_does_not_fallback_to_agent_stop():
+    """A stream disconnect never uses legacy stop fallbacks; explicit stop is a separate route."""
     mock_request = AsyncMock()
     mock_request.is_disconnected.return_value = True
 
@@ -295,7 +279,7 @@ async def test_client_disconnect_fallback_to_stop_method():
     with pytest.raises(asyncio.CancelledError):
         await gen.__anext__()
 
-    assert agent.stop_called is True, "Must fall back to agent.stop() if handle_stop_request is missing"
+    assert agent.stop_called is False
 
 
 # ==============================================================================

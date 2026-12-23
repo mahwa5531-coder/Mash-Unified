@@ -14,6 +14,8 @@
 
 """Unit tests for RoundAndTokenReminderMiddleware."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from nexau.archs.main_sub.agent_state import AgentState
@@ -129,6 +131,24 @@ def test_before_model_adds_token_hint(agent_state: AgentState, base_messages):
     assert "token usage is approaching the limit" in appended
 
 
+def test_token_hint_count_includes_tool_definitions(agent_state: AgentState):
+    tool_definitions = [{"type": "function", "function": {"name": "large_tool", "parameters": {}}}]
+    counter = Mock()
+    counter.count_tokens.return_value = 42
+    middleware = RoundAndTokenReminderMiddleware(max_context_tokens=1000, token_counter=counter)
+    messages = [Message.assistant("prior tool work")]
+    hook_input = BeforeModelHookInput(
+        agent_state=agent_state,
+        max_iterations=5,
+        current_iteration=2,
+        messages=messages,
+        tools=tool_definitions,
+    )
+
+    assert middleware._count_tokens(hook_input) == 42
+    counter.count_tokens.assert_called_once_with(messages, tools=tool_definitions)
+
+
 def test_iteration_hint_variants():
     """Iteration hint messaging matches expected thresholds."""
 
@@ -200,4 +220,33 @@ def test_enable_routine_reminders_false_silences_normal_turns(agent_state: Agent
     assert urgent_result.messages is not None
     assert urgent_result.messages[-1].role == Role.FRAMEWORK
     assert "iteration 4/5" in urgent_result.messages[-1].get_text_content().lower()
+
+
+@pytest.mark.parametrize("first_session", ["project-a", None])
+def test_steering_stays_with_its_runtime_session(agent_state: AgentState, first_session):
+    from nexau.archs.session.steering import clear_steering_messages, peek_steering_messages, queue_steering_message
+
+    target_session = "project-ab"
+    clear_steering_messages(target_session)
+    queue_steering_message(target_session, "Continue the second task")
+    hook = BeforeModelHookInput(
+        agent_state=agent_state,
+        messages=[Message.user("Start")],
+        current_iteration=1,
+        max_iterations=None,
+    )
+    try:
+        first = RoundAndTokenReminderMiddleware(enable_routine_reminders=False)
+        first.set_llm_runtime(None, session_id=first_session)
+        assert first.before_model(hook).messages is None
+        assert peek_steering_messages(target_session) == ["Continue the second task"]
+
+        second = RoundAndTokenReminderMiddleware(enable_routine_reminders=False)
+        second.set_llm_runtime(None, session_id=target_session)
+        result = second.before_model(hook)
+        assert result.messages is not None
+        assert result.messages[-1].metadata["raw_user_message"] == "Continue the second task"
+        assert peek_steering_messages(target_session) == []
+    finally:
+        clear_steering_messages(target_session)
 

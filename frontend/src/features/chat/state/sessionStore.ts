@@ -5,10 +5,14 @@
 // sessions beyond MAX_CACHED_SESSIONS.
 // ----------------------------------------------------------------------
 import type { Message } from '@/types/chat';
+import type { StreamProgress } from '@/services/stream';
 
 export interface SessionRuntimeState {
   chatMessages: Message[];
   activeTurnId: string | null;
+  activeClientRequestId?: string;
+  lastStreamEventSeq?: number;
+  streamProgress?: StreamProgress;
   loadedRawCount: number;
   totalHistoryCount: number;
   isStreaming: boolean;

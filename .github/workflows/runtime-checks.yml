@@ -1,0 +1,115 @@
+name: Runtime checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  python-runtime:
+    name: Context and stream runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: connector:NexAU
+      MASH_ENV: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install Python dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install ruff pytest pytest-asyncio pytest-timeout respx httpx anyio
+      - name: Check Python syntax and undefined names
+        run: python -m ruff check NexAU/ connector/ --select E9,F821
+      - name: Lint the required-test runner and storage regression
+        run: python -m ruff check scripts/run_required_pytest.py scripts/tests/test_run_required_pytest.py connector/tests/test_compaction_transcript_storage.py
+      - name: Verify the required-test gate
+        run: python scripts/run_required_pytest.py scripts/tests/test_run_required_pytest.py
+      - name: Check context budgets and compaction
+        run: |
+          python scripts/run_required_pytest.py NexAU/tests/harness_eval/test_compaction_and_budget_correctness.py NexAU/tests/harness_eval/test_multimodal_pruning_and_wire_budget.py NexAU/tests/unit/test_context_compaction_matrix.py NexAU/tests/unit/test_context_compaction.py
+      - name: Check stream recovery and emergency compaction
+        run: |
+          python scripts/run_required_pytest.py NexAU/tests/integration/test_stream_compaction_recovery.py NexAU/tests/integration/test_wrap_emergency_compaction_integration.py
+      - name: Check agent execution and provider streaming
+        run: |
+          python scripts/run_required_pytest.py NexAU/tests/unit/test_executor.py NexAU/tests/unit/test_llm.py NexAU/tests/unit/test_llm_caller_coverage2.py NexAU/tests/unit/test_openai_chat_completion_aggregator.py NexAU/tests/unit/test_round_and_token_reminder.py NexAU/tests/unit/test_transports_base.py
+      - name: Check persisted history and compaction semantics
+        run: python scripts/run_required_pytest.py NexAU/tests/integration/test_load_messages_semantics.py NexAU/tests/harness_eval/test_persistence_crash_recovery.py connector/tests/test_compaction_transcript_storage.py
+      - name: Check Connector runtime contracts
+        run: |
+          python scripts/run_required_pytest.py connector/tests/test_single_source_of_truth.py connector/tests/test_stream_idempotency.py connector/tests/test_sessions_and_stream_edge_cases.py
+
+  frontend-runtime:
+    name: Frontend build and runtime checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba803c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm --prefix frontend ci
+      - name: Lint with zero warnings
+        run: npm --prefix frontend run lint -- --max-warnings=0
+      - name: Check stream reattachment
+        run: npm --prefix frontend run test:stream-recovery
+      - name: Run frontend test suites
+        run: npm --prefix frontend test
+      - name: Check download proxy behavior
+        run: node --test services/download-proxy/test/index.test.mjs frontend/tests/test_required_reporter.cjs
+      - name: Build and type-check the frontend
+        run: npm --prefix frontend run build
+      - name: Check Electron JavaScript syntax
+        run: |
+          for f in electron/*.js; do node --check "$f" || exit 1; done
+      - name: Install Chromium and its dependencies
+        run: npx --prefix frontend playwright install --with-deps chromium
+      - name: Run Playwright workflows
+        run: npm --prefix frontend run test:e2e
+
+  desktop-runtime:
+    name: Windows desktop context runtime
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba803c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install desktop and Connector dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix frontend ci
+      - name: Build exported frontend
+        run: npm --prefix frontend run build
+      - name: Install browser for the runtime test
+        run: npx --prefix frontend playwright install chromium
+      - name: Check browser compaction and concurrent reconnection
+        run: node tests/test_context_runtime_live.mjs
+      - name: Check Electron compaction and reconnection
+        run: node tests/test_context_runtime_live.mjs --desktop

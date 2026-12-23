@@ -22,7 +22,7 @@ import pytest
 from nexau.archs.llm.llm_config import LLMConfig
 from nexau.archs.main_sub.agent_context import AgentContext, GlobalStorage
 from nexau.archs.main_sub.agent_state import AgentState
-from nexau.archs.main_sub.execution.hooks import AfterModelHookInput, ModelCallParams
+from nexau.archs.main_sub.execution.hooks import AfterModelHookInput, BeforeModelHookInput, ModelCallParams
 from nexau.archs.main_sub.execution.middleware.context_compaction import (
     ContextCompactionMiddleware,
     SlidingWindowCompaction,
@@ -905,6 +905,47 @@ class TestContextCompactionMiddleware:
         assert result.has_modifications() is False
         assert middleware._compact_count == 0
 
+    def test_local_budget_exhaustion_runs_emergency_compaction_before_request(
+        self, agent_state, mock_token_counter, temp_compact_prompt
+    ):
+        middleware = ContextCompactionMiddleware(
+            max_context_tokens=100,
+            token_counter=mock_token_counter,
+            summary_model="gpt-4o-mini",
+            summary_base_url="https://api.openai.com/v1",
+            summary_api_key="test-key",
+            compact_prompt_path=temp_compact_prompt,
+            compaction_strategy="tool_result_compaction",
+            save_history=False,
+        )
+        original = [Message(role=Role.SYSTEM, content=[TextBlock(text="System")]), Message.user("Latest question")]
+        compacted = [
+            original[0],
+            Message(role=Role.FRAMEWORK, content=[TextBlock(text="Earlier work summary")], metadata={"is_compacted": True}),
+            original[-1],
+        ]
+        middleware._runtime_llm_config = Mock()
+        middleware._build_emergency_summarize_fn = Mock(return_value=lambda *_args: "summary")  # type: ignore[method-assign]
+        middleware.trigger_strategy = Mock()
+        middleware.trigger_strategy.should_compact.return_value = (False, "time_trigger_not_due")
+        emergency_strategy = Mock()
+        emergency_strategy.name = "user_model_full_trace_adaptive"
+        emergency_strategy.compact.return_value = compacted
+        middleware.emergency_compaction_strategy = emergency_strategy
+        mock_token_counter.count_tokens.side_effect = [100, 50]
+        hook_input = BeforeModelHookInput(
+            agent_state=agent_state,
+            max_iterations=5,
+            current_iteration=2,
+            messages=original,
+        )
+
+        result = middleware.before_model(hook_input)
+
+        assert result.messages == compacted
+        assert result.history_event is not None
+        emergency_strategy.compact.assert_called_once()
+
     @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
     def test_after_model_auto_compact_disabled(
         self,
@@ -1056,8 +1097,8 @@ class TestSlidingWindowCompactionKeepUserRounds:
         assert len(user_rounds[1]) == 2  # Q2, A2
 
     @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
-    def test_compact_with_keep_user_rounds(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
-        """Test compaction using keep_user_rounds."""
+    def test_keep_user_rounds_rejects_summary_that_grows_context(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
+        """A summary must not be committed when its framing exceeds the compacted history."""
         mock_openai_class.return_value = mock_openai_client
 
         compaction = SlidingWindowCompaction(
@@ -1084,13 +1125,7 @@ class TestSlidingWindowCompactionKeepUserRounds:
 
         result = compaction.compact(messages)
 
-        # Should have system + kept user round with summary injected
-        assert result[0].role == Role.SYSTEM
-        # Find the first USER message in result and check for summary
-        user_msgs = [m for m in result if m.role == Role.USER]
-        assert len(user_msgs) > 0
-        assert "produced a summary of the conversation so far" in user_msgs[0].get_text_content()
-        assert user_msgs[0].metadata.get("isSummary") is True
+        assert result == messages
 
 
 class TestSlidingWindowCompactionAdvanced:
@@ -1138,18 +1173,12 @@ class TestSlidingWindowCompactionAdvanced:
 
         result = compaction.compact(messages)
 
-        # Should have system + kept iterations with summary injected into first USER message
-        assert len(result) >= 2
-        assert result[0].role == Role.SYSTEM
-        # Find the first USER message in result and check for summary
-        user_msgs = [m for m in result if m.role == Role.USER]
-        assert len(user_msgs) > 0
-        assert "produced a summary of the conversation so far" in user_msgs[0].get_text_content()
-        assert user_msgs[0].metadata.get("isSummary") is True
+        # A summary that expands the prompt is rejected to preserve the budget.
+        assert result == messages
 
     @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
     def test_compact_llm_failure_returns_original(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
-        """Test that LLM failure falls back to hard truncation summary."""
+        """Test that LLM failure preserves the original history."""
         mock_openai_class.return_value = mock_openai_client
         # Also make the direct client fallback fail
         mock_openai_client.chat.completions.create.side_effect = Exception("Direct client also failed")
@@ -1175,14 +1204,8 @@ class TestSlidingWindowCompactionAdvanced:
 
         result = compaction.compact(messages)
 
-        # When all LLM calls fail, compaction still proceeds with hard truncation fallback.
-        # The result should contain the kept iteration (Q2/A2) with a summary injected.
-        assert len(result) > 0
-        # The kept iteration's user message should have the summary injected
-        user_msgs = [m for m in result if m.role == Role.USER]
-        assert len(user_msgs) > 0
-        assert "produced a summary of the conversation so far" in user_msgs[0].get_text_content()
-        assert user_msgs[0].metadata.get("isSummary") is True
+        # Failed summarization must not delete conversation history.
+        assert result == messages
 
     @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
     def test_group_into_iterations_complex(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
@@ -1344,8 +1367,8 @@ class TestSlidingWindowCompactionAdvanced:
         assert len(result) >= 2
 
     @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
-    def test_summary_placed_before_tool_chain(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
-        """Summary must appear right after system, not at the end of a tool-call chain.
+    def test_summary_is_placed_before_tool_chain_when_it_reduces_context(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
+        """A useful summary appears right after system, before retained tool calls.
 
         Regression test for the bug where _inject_summary searched for the first
         Role.USER message in kept groups, but in a long tool-calling chain the
@@ -1374,9 +1397,7 @@ class TestSlidingWindowCompactionAdvanced:
             compact_prompt_path=temp_compact_prompt,
             max_context_tokens=128000,
         )
-        compaction._llm_caller.call_llm = Mock(  # type: ignore[method-assign]
-            return_value=ModelResponse(content="Summary of earlier conversation.", role="assistant"),
-        )
+        compaction._generate_summary_safe = Mock(return_value="Summary of earlier conversation.")  # type: ignore[method-assign]
 
         messages = [
             Message(role=Role.SYSTEM, content=[TextBlock(text="System prompt")]),
@@ -1385,7 +1406,7 @@ class TestSlidingWindowCompactionAdvanced:
                 role=Role.ASSISTANT,
                 content=[TextBlock(text="Sure"), ToolUseBlock(id="call_1", name="read_file", input={"path": "a.py"})],
             ),
-            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="call_1", content="file content")]),
+            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="call_1", content="file content " * 200)]),
             Message(
                 role=Role.ASSISTANT,
                 content=[TextBlock(text="Now writing"), ToolUseBlock(id="call_2", name="write_file", input={"path": "a.py"})],
@@ -1401,15 +1422,9 @@ class TestSlidingWindowCompactionAdvanced:
 
         result = compaction.compact(messages)
 
-        # 1. System is first
         assert result[0].role == Role.SYSTEM
-
-        # 2. Summary must be the second message (right after system), not at the end
         assert result[1].role == Role.USER
-        assert "produced a summary of the conversation so far" in result[1].get_text_content()
         assert result[1].metadata.get("isSummary") is True
-
-        # 3. The original user message at the end should remain unmodified
         last_user_msgs = [m for m in result if m.role == Role.USER and "Now fix the other file" in m.get_text_content()]
         assert len(last_user_msgs) == 1
         assert "produced a summary of the conversation so far" not in last_user_msgs[0].get_text_content()
@@ -1436,9 +1451,7 @@ class TestSlidingWindowCompactionAdvanced:
             ),
             session_id="session_test_123",
         )
-        compaction._llm_caller.call_llm = Mock(  # type: ignore[method-assign]
-            return_value=ModelResponse(content="Summary of earlier conversation.", role="assistant"),
-        )
+        compaction._generate_summary_safe = Mock(return_value="Summary of earlier conversation.")  # type: ignore[method-assign]
 
         messages = [
             Message(role=Role.SYSTEM, content=[TextBlock(text="System prompt")]),
@@ -1447,7 +1460,7 @@ class TestSlidingWindowCompactionAdvanced:
                 role=Role.ASSISTANT,
                 content=[TextBlock(text="Sure"), ToolUseBlock(id="call_1", name="read_file", input={"path": "a.py"})],
             ),
-            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="call_1", content="file content")]),
+            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="call_1", content="file content " * 200)]),
             Message(
                 role=Role.ASSISTANT,
                 content=[TextBlock(text="Now writing"), ToolUseBlock(id="call_2", name="write_file", input={"path": "a.py"})],
@@ -1467,8 +1480,8 @@ class TestSlidingWindowCompactionAdvanced:
         assert result[1].metadata.get("session_id") == "session_test_123"
 
     @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
-    def test_compact_with_normal_compact(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
-        """Test normal LLM summarization compaction."""
+    def test_normal_compaction_keeps_summary_when_it_reduces_context(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
+        """A concise successful summary reduces context and is retained."""
         mock_openai_class.return_value = mock_openai_client
 
         compaction = SlidingWindowCompaction(
@@ -1482,7 +1495,7 @@ class TestSlidingWindowCompactionAdvanced:
         messages = messages_from_legacy_openai_chat(
             [
                 {"role": "system", "content": "System", "tool_calls": []},
-                {"role": "user", "content": "Q1", "tool_calls": []},
+                {"role": "user", "content": "Q1 " + ("old detail " * 200), "tool_calls": []},
                 {"role": "assistant", "content": "A1", "tool_calls": []},
                 {"role": "tool", "tool_call_id": "call_1", "content": "T1", "tool_calls": []},
                 {"role": "tool", "tool_call_id": "call_2", "content": "T2", "tool_calls": []},
@@ -1493,6 +1506,7 @@ class TestSlidingWindowCompactionAdvanced:
             ],
         )
         summary_text = "summary"
+        compaction._generate_summary_safe = Mock(return_value=summary_text)  # type: ignore[method-assign]
         result = compaction.compact(messages)
         assert result[0].role == Role.SYSTEM
         assert len(result) < len(messages)
@@ -1578,13 +1592,8 @@ class TestSlidingWindowCompactionAdvanced:
             with patch.object(compaction, "_hard_truncation_fallback", return_value=result_text):
                 result = compaction.compact(messages)
 
-        assert result[0].role == Role.SYSTEM
-        assert len(result) < len(messages)
-        found = any(
-            isinstance(msg.content, list) and any(isinstance(block, TextBlock) and result_text in block.text for block in msg.content)
-            for msg in result
-        )
-        assert found, "hard truncation fallback result not found"
+        assert result == messages
+        assert compaction.last_compact_used_fallback is True
 
 
 class TestToolResultCompactionKeepUserRounds:
@@ -1837,14 +1846,11 @@ class TestContextCompactionMiddlewareAdvanced:
         assert "sliding_window" in message
         assert "tool_result_compaction" in message
 
-    @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
     def test_after_model_with_tool_calls_openai_format(
-        self, mock_openai_class, mock_openai_client, agent_state, mock_token_counter, temp_compact_prompt
+        self, agent_state, mock_token_counter, temp_compact_prompt
     ):
         """Test after_model with tool_calls in OpenAI format."""
-        mock_openai_class.return_value = mock_openai_client
-        # Only one call to count_tokens: for the compacted messages
-        mock_token_counter.count_tokens.return_value = 4000
+        mock_token_counter.count_tokens.side_effect = lambda messages, **_: 8000 if len(messages) == 4 else 4000
 
         # Create a custom model response with high token usage to trigger compaction
         high_usage_model_response = ModelResponse(
@@ -1881,6 +1887,7 @@ class TestContextCompactionMiddlewareAdvanced:
                 ],
             ),
         ]
+        middleware._compact_messages = Mock(return_value=messages[-2:])
 
         hook_input = AfterModelHookInput(
             agent_state=agent_state,
@@ -1888,6 +1895,15 @@ class TestContextCompactionMiddlewareAdvanced:
             current_iteration=3,
             messages=messages,
             original_response="Test",
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "test_tool",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                }
+            ],
             model_response=high_usage_model_response,
             parsed_response=ParsedResponse(
                 original_response="Test",
@@ -1899,15 +1915,13 @@ class TestContextCompactionMiddlewareAdvanced:
 
         # Should trigger compaction
         assert result.has_modifications() is True
+        assert any(call.kwargs.get("tools") == hook_input.tools for call in mock_token_counter.count_tokens.call_args_list)
 
-    @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
     def test_after_model_with_tool_use_content_format(
-        self, mock_openai_class, mock_openai_client, agent_state, mock_token_counter, temp_compact_prompt
+        self, agent_state, mock_token_counter, temp_compact_prompt
     ):
         """Test after_model with tool_use in content list format."""
-        mock_openai_class.return_value = mock_openai_client
-        # Only one call to count_tokens: for the compacted messages
-        mock_token_counter.count_tokens.return_value = 4000
+        mock_token_counter.count_tokens.side_effect = lambda messages, **_: 8000 if len(messages) == 4 else 4000
 
         # Create a custom model response with high token usage to trigger compaction
         high_usage_model_response = ModelResponse(
@@ -1944,6 +1958,7 @@ class TestContextCompactionMiddlewareAdvanced:
                 ],
             ),
         ]
+        middleware._compact_messages = Mock(return_value=messages[-2:])
 
         hook_input = AfterModelHookInput(
             agent_state=agent_state,
@@ -2373,14 +2388,12 @@ class TestCompactionTracerSpan:
         assert span.attributes["compaction.mode"] == "regular"
         assert span.attributes["compaction.success"] is True
 
-    @patch("nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window.OpenAI")
-    def test_after_model_creates_tracer_span(self, mock_openai_class, mock_openai_client, temp_compact_prompt):
+    def test_after_model_creates_tracer_span(self, temp_compact_prompt):
         """Compaction in after_model should create a tracer span."""
-        mock_openai_class.return_value = mock_openai_client
         agent_state, tracer = self._make_agent_state_with_tracer()
 
         mock_counter = Mock()
-        mock_counter.count_tokens = Mock(side_effect=[300])
+        mock_counter.count_tokens = Mock(side_effect=lambda messages, **_: 800 if len(messages) == 5 else 300)
 
         with pytest.warns(FutureWarning, match="sliding_window"):
             middleware = ContextCompactionMiddleware(
@@ -2409,6 +2422,7 @@ class TestCompactionTracerSpan:
                 ],
             ),
         ]
+        middleware._compact_messages = Mock(return_value=[messages[0], *messages[-2:]])
 
         usage = TokenUsage(input_tokens=800, completion_tokens=100, total_tokens=900)
         model_response = ModelResponse(content="A2", role="assistant", usage=usage)
@@ -3058,6 +3072,7 @@ class TestCompactionShrinkGuardEvents:
         middleware.trigger_strategy.should_compact.return_value = (True, "token threshold reached")
         middleware.compaction_strategy = Mock(name="noop_strategy")
         middleware.compaction_strategy.name = "noop_strategy"
+        middleware.compaction_strategy.last_compact_used_fallback = False
         middleware.compaction_strategy.compact.return_value = list(sample_messages)
 
         before_res = middleware.before_model(

@@ -41,7 +41,7 @@ export function ExecutionStatusDisclosure({
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-sans my-1 select-none">
         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-        <span className="animate-silver-shine">Model retrying ({retryAttempt}/3)...</span>
+        <span className="animate-silver-shine">Retrying ({retryAttempt}/{MAX_STREAM_RETRY_ATTEMPTS})...</span>
       </div>
     );
   }
@@ -72,7 +72,7 @@ export function ExecutionStatusDisclosure({
       classified?.category === 'network_lost' ||
       /internet|network|fetch|connection/i.test(effectiveError);
 
-    if (isInternet) {
+    if (isInternet && !errorId) {
       return (
         <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-sans my-1 select-text">
           <span>Agent got interrupted due to internet error</span>
@@ -92,7 +92,9 @@ export function ExecutionStatusDisclosure({
     }
 
     // General / other errors: calm static ghost text with zero heavy card box, zero accordions
-    const description = classified?.description || effectiveError;
+    const description = isInternet && errorId
+      ? 'The agent stopped after a connection error. Review completed work before retrying.'
+      : classified?.description || effectiveError;
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-sans my-1 select-text">
         <span>{description}</span>
@@ -101,7 +103,7 @@ export function ExecutionStatusDisclosure({
             type="button"
             onClick={onRetry}
             className="group inline-flex items-center gap-1.5 h-[21px] px-2.5 py-0 rounded-full font-sans text-[11px] font-medium leading-none select-none outline-none transition-all duration-150 cursor-pointer active:scale-[0.97] bg-zinc-100/90 hover:bg-zinc-200/90 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-zinc-700 hover:text-zinc-950 dark:text-zinc-200 dark:hover:text-white border border-zinc-200/90 hover:border-zinc-300 dark:border-white/[0.08] dark:hover:border-white/[0.20] shadow-2xs backdrop-blur-sm"
-            title="Retry execution"
+            title={isInternet && errorId ? 'Retrying may repeat previous work' : 'Retry execution'}
           >
             <span>Retry</span>
           </button>

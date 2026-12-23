@@ -153,7 +153,6 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
   const [isEngineError, setIsEngineError] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [retryKey, setRetryKey] = useState<number>(0);
-  const [isRendered, setIsRendered] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [modalZoomPercent, setModalZoomPercent] = useState<number>(100);
 
@@ -210,7 +209,6 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
           },
         });
         if (!isCancelled) {
-          setIsRendered(true);
           setLoading(false);
         }
       } catch {
@@ -227,7 +225,6 @@ export default function MermaidRenderer({ chart, isStreaming = false }: MermaidR
             },
           });
           if (!isCancelled) {
-            setIsRendered(true);
             setLoading(false);
           }
         } catch (finalErr: any) {

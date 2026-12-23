@@ -26,7 +26,7 @@ export function formatDisplayPath(filePath: string, explicitDir?: string): { fil
   const segments = normalized.split('/').filter(Boolean);
   const filename = segments.pop() || normalized;
 
-  let rawDir = explicitDir ? explicitDir.replace(/\\/g, '/') : segments.join('/');
+  const rawDir = explicitDir ? explicitDir.replace(/\\/g, '/') : segments.join('/');
 
   let cleanDir = rawDir.replace(/\/+$/, '');
   if (cleanDir && !cleanDir.startsWith('/')) {

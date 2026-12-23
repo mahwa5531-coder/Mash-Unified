@@ -867,11 +867,30 @@ class Executor:
                         before_model_hook_input.history_event,
                     )
 
-                # Count current prompt tokens (including tool definitions if present)
+                # Build the exact prompt shape before budgeting. Final-iteration
+                # notices and disabled tool definitions are part of that request.
+                request_messages = list(messages)
+                request_tools_payload = tools_payload
+                if self.max_iterations is not None and iteration == self.max_iterations - 2:
+                    request_messages.append(
+                        Message.user(
+                            "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
+                            "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
+                        )
+                    )
+                if self.max_iterations is not None and iteration == self.max_iterations - 1:
+                    request_tools_payload = None
+                    request_messages.append(
+                        Message.user(
+                            "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
+                            "collected so far and output your final conclusive audit report now.]"
+                        )
+                    )
 
+                # Count current prompt tokens (including tool definitions if present)
                 current_prompt_tokens = self.token_counter.count_tokens(
-                    messages,
-                    tools=tools_payload,
+                    request_messages,
+                    tools=request_tools_payload,
                 )
 
                 force_stop_reason = AgentStopReason.SUCCESS
@@ -904,26 +923,13 @@ class Executor:
                         available_tokens,
                     )
 
-                if self.max_iterations is not None and iteration == self.max_iterations - 2:
-                    messages.append(
-                        Message.user(
-                            "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
-                            "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
-                        )
-                    )
-
+                messages = request_messages
+                tools_payload = request_tools_payload
                 if self.max_iterations is not None and iteration == self.max_iterations - 1:
                     logger.info(
                         "🏁 Final synthesis iteration reached. Forcing text synthesis without tools.",
                     )
-                    tools_payload = None
                     force_stop_reason = AgentStopReason.SUCCESS
-                    messages.append(
-                        Message.user(
-                            "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
-                            "collected so far and output your final conclusive audit report now.]"
-                        )
-                    )
 
                 logger.info(
                     f"🔢 Token usage: prompt={current_prompt_tokens}, max_tokens={calculated_max_tokens}, available={available_tokens}",
@@ -988,6 +994,7 @@ class Executor:
                     parsed_response=parsed_response,
                     messages=messages,
                     model_response=model_response,
+                    tools=tools_payload,
                 )
 
                 (
@@ -1510,10 +1517,30 @@ class Executor:
                     before_model_hook_input.force_stop_reason,
                 )
 
+        # Build the exact prompt shape before budgeting, including the operational
+        # notices and final-iteration tool removal.
+        request_messages = list(state.messages)
+        request_tools_payload = tools_payload
+        if self.max_iterations is not None and state.iteration == self.max_iterations - 2:
+            request_messages.append(
+                Message.user(
+                    "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
+                    "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
+                )
+            )
+        if self.max_iterations is not None and state.iteration == self.max_iterations - 1:
+            request_tools_payload = None
+            request_messages.append(
+                Message.user(
+                    "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
+                    "collected so far and output your final conclusive audit report now.]"
+                )
+            )
+
         # 5. & token
         current_prompt_tokens = self.token_counter.count_tokens(
-            state.messages,
-            tools=tools_payload,
+            request_messages,
+            tools=request_tools_payload,
         )
 
         state.force_stop_reason = AgentStopReason.SUCCESS
@@ -1536,24 +1563,11 @@ class Executor:
             return _IterationOutcome.BREAK
         calculated_max_tokens = min(desired_max_tokens, available_tokens)
 
-        if self.max_iterations is not None and state.iteration == self.max_iterations - 2:
-            state.messages.append(
-                Message.user(
-                    "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
-                    "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
-                )
-            )
-
+        state.messages = request_messages
+        tools_payload = request_tools_payload
         if self.max_iterations is not None and state.iteration == self.max_iterations - 1:
             logger.info("🏁 Final synthesis iteration reached. Forcing text synthesis without tools.")
-            tools_payload = None
             state.force_stop_reason = AgentStopReason.SUCCESS
-            state.messages.append(
-                Message.user(
-                    "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
-                    "collected so far and output your final conclusive audit report now.]"
-                )
-            )
 
         # 6. LLM - await, to_thread
         model_response = await self.llm_caller.call_llm_async(
@@ -1601,6 +1615,7 @@ class Executor:
             parsed_response=parsed_response,
             messages=state.messages,
             model_response=model_response,
+            tools=tools_payload,
         )
 
         (
