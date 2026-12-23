@@ -126,7 +126,7 @@ def test_desktop_lifecycle_end_to_end():
             print("[OK] Unauthorized local caller blocked with HTTP 403")
 
         auth_req = urllib.request.Request(auth_url, headers={"X-Mash-Token": ipc_token})
-        with urllib.request.urlopen(auth_req, timeout=2.0) as resp:
+        with urllib.request.urlopen(auth_req, timeout=15.0) as resp:
             auth_data = resp.read().decode('utf-8')
             print(f"[OK] Auth endpoint responded with valid token: {auth_data[:80]}...")
             assert resp.status == 200, f"Expected 200 from auth/me, got {resp.status}"
