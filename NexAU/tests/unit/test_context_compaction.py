@@ -14,7 +14,9 @@
 
 """Comprehensive tests for context compaction middleware."""
 
-from unittest.mock import Mock, patch
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import pytest
@@ -36,9 +38,29 @@ from nexau.archs.main_sub.execution.parse_structures import ParsedResponse
 from nexau.archs.main_sub.framework_context import FrameworkContext
 from nexau.archs.main_sub.history_list import HistoryList
 from nexau.archs.tool.tool_registry import ToolRegistry
-from nexau.core.messages import Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
+from nexau.core.messages import ImageBlock, Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
 from nexau.core.serializers.openai_chat import messages_from_legacy_openai_chat
 from nexau.core.usage import TokenUsage
+
+
+def test_compaction_prompt_is_a_conversation_summary_prompt() -> None:
+    prompt_path = (
+        Path(__file__).resolve().parents[2]
+        / "nexau"
+        / "archs"
+        / "main_sub"
+        / "execution"
+        / "middleware"
+        / "context_compaction"
+        / "prompts"
+        / "compact_prompt.md"
+    )
+    prompt = prompt_path.read_text(encoding="utf-8")
+
+    assert "Summarize the conversation above" in prompt
+    assert "current task" in prompt
+    assert "Do not repeat the full conversation" in prompt
+    assert "reproduce every user message verbatim" not in prompt
 
 
 @pytest.fixture
@@ -3116,3 +3138,81 @@ class TestCompactionShrinkGuardEvents:
         assert isinstance(captured_events[1], CompactionFinishedEvent)
         assert captured_events[1].success is True
         assert captured_events[1].phase == "after_model"
+
+
+def _make_long_tool_loop(active_user: Message, *, active_prompt_is_old: bool) -> list[Message]:
+    messages = [Message(role=Role.SYSTEM, content=[TextBlock(text="system")])]
+    if active_prompt_is_old:
+        messages.append(active_user)
+    for index in range(4):
+        if index == 2 and not active_prompt_is_old:
+            messages.append(active_user)
+        call_id = f"call_{index}"
+        messages.append(
+            Message(
+                role=Role.ASSISTANT,
+                content=[ToolUseBlock(id=call_id, name="read_file", input={"path": f"{index}.txt"})],
+            )
+        )
+        messages.append(
+            Message(
+                role=Role.TOOL,
+                content=[ToolResultBlock(tool_use_id=call_id, content=("old tool result " * 200 if index == 0 else "ok"))],
+            )
+        )
+    return messages
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+@pytest.mark.parametrize("active_prompt_is_old", [False, True])
+def test_sliding_window_pins_latest_real_user_verbatim(
+    temp_compact_prompt: str,
+    async_mode: bool,
+    active_prompt_is_old: bool,
+) -> None:
+    """Keep the active request exact whether it is in the compressed or kept window."""
+    token_counter = Mock()
+    token_counter.count_tokens.side_effect = lambda messages, tools=None: sum(len(message.model_dump_json()) for message in messages)
+    strategy = SlidingWindowCompaction(
+        keep_iterations=2 if active_prompt_is_old else 3,
+        compact_prompt_path=temp_compact_prompt,
+        max_context_tokens=100_000,
+        token_counter=token_counter,
+    )
+    user_msg = Message(
+        role=Role.USER,
+        content=[TextBlock(text="Current task: inspect this document"), ImageBlock(base64="aGVsbG8=", mime_type="image/png")],
+        metadata={"turn_tag": "active", "source": "user"},
+    )
+    original_user_dump = user_msg.model_dump(exclude={"created_at"})
+    messages = _make_long_tool_loop(user_msg, active_prompt_is_old=active_prompt_is_old)
+    summary_inputs: list[list[Message]] = []
+
+    if async_mode:
+
+        async def summarize(input_messages: list[Message]) -> str:
+            summary_inputs.append(input_messages)
+            return "Summary of earlier work."
+
+        strategy._generate_summary_safe_async = AsyncMock(side_effect=summarize)  # type: ignore[method-assign]
+        result = asyncio.run(strategy.compact_async(messages))
+    else:
+
+        def summarize(input_messages: list[Message]) -> str:
+            summary_inputs.append(input_messages)
+            return "Summary of earlier work."
+
+        strategy._generate_summary_safe = Mock(side_effect=summarize)  # type: ignore[method-assign]
+        result = strategy.compact(messages)
+
+    assert result != messages
+    assert sum(message is user_msg for message in result) == 1
+    assert user_msg.model_dump(exclude={"created_at"}) == original_user_dump
+    assert user_msg.metadata.get("isSummary") is None
+    assert isinstance(user_msg.content[0], TextBlock)
+    assert isinstance(user_msg.content[1], ImageBlock)
+    assert summary_inputs
+    assert all(message is not user_msg for message in summary_inputs[0])
+    summary_messages = [message for message in result if message.metadata.get("isSummary") is True]
+    assert len(summary_messages) == 1
+    assert result.index(summary_messages[0]) < result.index(user_msg)

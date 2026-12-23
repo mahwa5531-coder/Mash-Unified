@@ -267,13 +267,20 @@ try {
   held.get('BETA')();
   held.delete('BETA');
   await expect(pages[1].page.getByText('Final task completed BETA.', { exact: false }).first()).toBeVisible({ timeout: 30000 });
+  for (const { marker, page } of pages) {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByLabel('Audit prompt input')).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText('First task ' + marker, { exact: false }).first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText('Final task completed ' + marker + '.', { exact: false }).first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText('Continuation summary ' + marker + '.', { exact: false })).toHaveCount(0);
+  }
   for (const { marker, messages } of summaries) {
     assert.ok(!messages.includes(marker === 'ALPHA' ? 'BETA' : 'ALPHA'), 'Session context crossed');
   }
   assert.equal(summaries.length, 2, 'Reconnection must not start a second summary');
   assert.equal(requests.filter(request => !request.isSummary).length, 10, 'Reconnection must not start another agent');
   assert.deepEqual(errors, []);
-  console.log('PASS: two browser sessions compacted concurrently and resumed independently');
+  console.log('PASS: two browser sessions compacted, reattached and reloaded with full visible history');
   console.log(JSON.stringify({ summaryRequests: summaries.length, modelRequests: requests.length,
     compactionVisibleMs, frameMs, reattachedMs, bothFinishedAfterReleaseMs: Math.round(performance.now() - releasedAt), isolatedHome: home }));
   }

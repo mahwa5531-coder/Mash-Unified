@@ -9,6 +9,9 @@
 5. A local budget limit or a provider context-length error can invoke emergency compaction. A request that still cannot fit is reported as an error.
 6. A disconnected stream can reattach to the active run using its request identity and event cursor. A terminal provider failure requires a new run using the saved history.
 7. A provider stream that ends without a finish reason is treated as incomplete. The runtime retries according to its configured attempts or reports an error. A stopped run does not execute an incomplete tool call.
+8. The model context and visible transcript have separate projections. Compaction may replace old model context, while the UI rebuilds the visible conversation from append records and omits internal compaction summaries.
+9. If a run has a start record but no finish record, the transcript marks it running only while its stream remains active. After the runtime is gone, it is marked interrupted and offers manual Continue. Continue starts a new run from persisted session history; it does not replay the prior run ID.
+10. A persisted tool call without a persisted result is shown as an unknown outcome. The model receives guidance to check current state before repeating it; the runtime cannot infer whether an external side effect completed.
 
 The defaults live in [the connector manifest](../connector/app/resources/main_agent.yaml) and [the connector configuration](../connector/app/main.py). The configured context limit may differ from the provider's actual limit.
 
@@ -17,19 +20,18 @@ The defaults live in [the connector manifest](../connector/app/resources/main_ag
 From the repository root, with the Python dependencies and frontend dependencies installed, run the following commands.
 
 ```powershell
-Push-Location NexAU
-python -m pytest tests/unit/test_context_compaction_matrix.py tests/unit/test_context_compaction.py tests/integration/test_stream_compaction_recovery.py tests/integration/test_wrap_emergency_compaction_integration.py -q --timeout=60
-Pop-Location
+python scripts/run_required_pytest.py NexAU/tests/unit/test_context_compaction_matrix.py NexAU/tests/unit/test_context_compaction.py NexAU/tests/integration/test_stream_compaction_recovery.py NexAU/tests/integration/test_wrap_emergency_compaction_integration.py
 npm run test:stream-recovery --prefix frontend
+npm test --prefix frontend
+npm run lint --prefix frontend -- --max-warnings=0
 npm run build --prefix frontend
 node tests/test_context_runtime_live.mjs
-node tests/test_context_runtime_live.mjs --desktop
 ```
 
-The unit matrix checks threshold boundaries, enabled and disabled compaction, local and reported token counts, tool calls, and failed-summary reporting. The HTTP integration checks use a local scripted model with memory and SQLite storage. They exercise tool output, reconnect, provider failure and continuation, interrupted provider streams, stopping, and reopening completed SQLite history.
+The unit matrix checks threshold boundaries, enabled and disabled compaction, local and reported token counts, tool calls, and failed-summary reporting. The HTTP integration checks use a local scripted model with memory and SQLite storage. They exercise tool output, reconnect, provider failure and continuation, interrupted provider streams, stopping, reopening completed SQLite history, and manual Continue after replacing the runtime. SQLite transcript tests cover unknown tool results after an interrupted write.
 
-The browser test runs two concurrent sessions through the exported UI and real connector. The desktop variant launches Electron with the real desktop modules and an isolated test connector. Both deliberately interrupt a stream during compaction and check that the same run resumes without another model request.
+The browser test runs two concurrent sessions through the exported UI and real connector. It deliberately interrupts a stream during compaction, checks that the same active run resumes without another model request, then reloads each page and verifies that the original visible history returns while internal summary text stays hidden. It does not launch Electron or the desktop executable.
 
 ## Remaining release checks
 
-These tests use a scripted model and a test account fixture. They do not establish real-provider behavior, recovery after an operating-system or application crash, or installed-update behavior. Test the signed installer and actual gateway with a disposable account and data before claiming those release paths are verified.
+These tests use a scripted model and a test account fixture. They verify replacement-runtime continuation at the agent runtime level, but do not establish real-provider behavior, an actual desktop process crash and reopen, or installed-update behavior. Test the signed installer and actual gateway with a disposable account and data before claiming those release paths are verified.

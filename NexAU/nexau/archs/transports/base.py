@@ -489,6 +489,15 @@ class TransportBase[TTransportConfig](ABC):
                 raise ValueError("run_id is already associated with another user or session")
             return run is not None
 
+    async def is_stream_run_active(self, *, run_id: str, user_id: str, session_id: str) -> bool:
+        """Check whether a run is still executing, excluding replayable finished runs."""
+        async with self._stream_runs_lock:
+            self._prune_stream_runs()
+            run = self._stream_runs.get(run_id)
+            if run is not None and (run.user_id != user_id or run.session_id != session_id):
+                raise ValueError("run_id is already associated with another user or session")
+            return run is not None and not run.done
+
     def _prune_stream_runs(self, *, retention_seconds: float = 600.0) -> None:
         """Drop completed event windows after the reconnect retention period."""
         now = time.monotonic()

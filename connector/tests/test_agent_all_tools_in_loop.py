@@ -123,11 +123,11 @@ def test_agent_file_tools_in_loop(tmp_path):
     _, tool_res = _execute_tool_in_agent_loop(
         "replace_file_content",
         {
-            "TargetFile": memo_str,
-            "StartLine": 2,
-            "EndLine": 2,
-            "TargetContent": "Status: Pending Verification",
-            "ReplacementContent": "Status: Completed and Signed Off",
+            "file_path": memo_str,
+            "old_string": "Status: Pending Verification",
+            "new_string": "Status: Completed and Signed Off",
+            "toolAction": "Updating audit checklist",
+            "toolSummary": "Audit checklist update",
         },
         "Update audit checklist status.",
     )

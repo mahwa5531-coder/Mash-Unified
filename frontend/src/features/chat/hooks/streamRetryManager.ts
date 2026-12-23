@@ -34,7 +34,7 @@ export function prepareResumeMessages(messages: Message[], activeTurnId?: string
   const fallbackTurnId = activeTurnId || `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   if (targetIdx >= 0) {
     const next = [...messages];
-    next[targetIdx] = { ...next[targetIdx], status: 'running', retryAttempt: undefined };
+    next[targetIdx] = { ...next[targetIdx], status: 'running', error: undefined, errorId: undefined, retryAttempt: undefined };
     return { updatedMessages: next, targetTurnId: next[targetIdx].turnId || fallbackTurnId };
   }
   return { updatedMessages: messages, targetTurnId: fallbackTurnId };

@@ -144,9 +144,9 @@ the middleware applies a dedicated emergency fallback flow in `wrap_model_call`:
 5. Rebuild messages as: `system + merged summary + safety region`.
 6. Run a token gate check; if still over limit, fail fast instead of retrying.
 
-Emergency prompt path:
+The regular sliding-window and emergency full-trace strategies both use:
 
-`nexau/archs/main_sub/execution/middleware/context_compaction/prompts/emergency_compact_prompt.md`
+`nexau/archs/main_sub/execution/middleware/context_compaction/prompts/compact_prompt.md`
 
 ### Trigger Strategy
 
@@ -164,6 +164,8 @@ ContextCompactionMiddleware(
     threshold=0.75,
 )
 ```
+
+Agent configuration also supports `min_response_tokens` (default `512`). After pre-call middleware has had an opportunity to compact the prompt, the executor stops with a context-limit result if the estimated remaining budget is below this minimum. The minimum is capped by the model's configured output-token limit.
 
 **Safety checks:**
 - Compaction is automatically skipped if the last assistant message has no tool calls

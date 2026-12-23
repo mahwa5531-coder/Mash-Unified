@@ -485,6 +485,7 @@ class ExecutionConfig:
 
     max_iterations: int | None = None
     max_context_tokens: int = 1048576
+    min_response_tokens: int = 512
     max_running_subagents: int = 5
     retry_attempts: int = 5
     retry_backoff_max_seconds: int = 30
@@ -494,6 +495,8 @@ class ExecutionConfig:
     def __post_init__(self) -> None:
         """Validate execution configuration."""
         self.tool_call_mode = normalize_tool_call_mode(self.tool_call_mode)
+        if self.min_response_tokens < 0:
+            raise ValueError("min_response_tokens must be non-negative")
 
     @classmethod
     def from_agent_config(cls, agent_config: AgentConfig) -> ExecutionConfig:
@@ -506,6 +509,7 @@ class ExecutionConfig:
         return cls(
             max_iterations=agent_config.max_iterations,
             max_context_tokens=agent_config.max_context_tokens,
+            min_response_tokens=agent_config.min_response_tokens,
             max_running_subagents=agent_config.max_running_subagents,
             retry_attempts=retries,
             retry_backoff_max_seconds=agent_config.retry_backoff_max_seconds,

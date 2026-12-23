@@ -186,7 +186,7 @@ class ToolResultCompaction:
                 new_blocks: list[BlockType] = []
                 any_compacted = False
                 for block in msg.content:
-                    if isinstance(block, ToolResultBlock) and block.tool_use_id in compacted_tool_use_ids:
+                    if isinstance(block, ToolResultBlock) and block.tool_use_id in compacted_tool_use_ids and not block.outcome_unknown:
                         # RFC-0024 & Forensic Audit: Preserve raw_output so post-compaction UI reload
                         # retains full audit evidence while LLM context sees the compacted string.
                         raw_out = block.raw_output
@@ -198,6 +198,7 @@ class ToolResultCompaction:
                                 tool_use_id=block.tool_use_id,
                                 content="Tool call result has been compacted",
                                 is_error=block.is_error,
+                                outcome_unknown=block.outcome_unknown,
                                 raw_output=raw_out,
                             ),
                         )

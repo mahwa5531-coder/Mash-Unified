@@ -24,6 +24,7 @@ Tests cover:
 - Token and iteration limit handling
 """
 
+import asyncio
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -1001,6 +1002,64 @@ class TestExecutorExecution:
 
                 mock_call_llm.assert_not_called()
                 assert response == ""
+
+    def test_execute_stops_when_budget_is_below_minimum_response(self, mock_llm_config, agent_state):
+        executor = Executor(
+            agent_name="test_agent",
+            agent_id="test_id",
+            tool_registry=make_tool_registry(),
+            sub_agents={},
+            stop_tools=set(),
+            openai_client=Mock(),
+            llm_config=mock_llm_config,
+            max_context_tokens=100,
+            min_response_tokens=50,
+        )
+        with patch.object(executor.token_counter, "count_tokens", return_value=60):
+            with patch.object(executor.llm_caller, "call_llm") as mock_call_llm:
+                response, _ = executor.execute(make_history("system", "user"), agent_state)
+
+        mock_call_llm.assert_not_called()
+        assert response == ""
+
+    def test_execute_allows_small_model_cap_when_budget_meets_capped_floor(self, mock_llm_config):
+        mock_llm_config.max_tokens = 64
+        executor = Executor(
+            agent_name="test_agent",
+            agent_id="test_id",
+            tool_registry=make_tool_registry(),
+            sub_agents={},
+            stop_tools=set(),
+            openai_client=Mock(),
+            llm_config=mock_llm_config,
+            max_context_tokens=100,
+            min_response_tokens=512,
+        )
+
+        assert executor._calculate_output_budget(36) == (64, 64)
+        assert executor._calculate_output_budget(37) == (None, 63)
+
+    def test_execute_async_stops_when_budget_is_below_minimum_response(self, mock_llm_config, agent_state):
+        executor = Executor(
+            agent_name="test_agent",
+            agent_id="test_id",
+            tool_registry=make_tool_registry(),
+            sub_agents={},
+            stop_tools=set(),
+            openai_client=Mock(),
+            llm_config=mock_llm_config,
+            max_context_tokens=100,
+            min_response_tokens=50,
+        )
+
+        async def run() -> str:
+            with patch.object(executor.token_counter, "count_tokens", return_value=60):
+                with patch.object(executor.llm_caller, "call_llm_async", new=AsyncMock()) as mock_call_llm:
+                    response, _ = await executor.execute_async(make_history("system", "user"), agent_state)
+                    mock_call_llm.assert_not_awaited()
+                    return response
+
+        assert asyncio.run(run()) == ""
 
     def test_execute_with_exception(self, mock_llm_config, agent_state):
         """Test execution handles exceptions gracefully."""

@@ -61,6 +61,7 @@ class TestExecutionConfig:
 
         assert config.max_iterations in (100, None)
         assert config.max_context_tokens in (200000, 1048576)
+        assert config.min_response_tokens == 512
         assert config.max_running_subagents == 5
         assert config.retry_attempts == 5
         assert config.retry_backoff_max_seconds == 30
@@ -71,6 +72,7 @@ class TestExecutionConfig:
         config = ExecutionConfig(
             max_iterations=50,
             max_context_tokens=64000,
+            min_response_tokens=1024,
             max_running_subagents=3,
             retry_attempts=3,
             retry_backoff_max_seconds=12,
@@ -79,11 +81,21 @@ class TestExecutionConfig:
 
         assert config.max_iterations == 50
         assert config.max_context_tokens == 64000
+        assert config.min_response_tokens == 1024
         assert config.max_running_subagents == 3
         assert config.retry_attempts == 3
         assert config.retry_backoff_max_seconds == 12
         assert config.timeout == 180
         assert config.tool_call_mode == "structured"
+
+    def test_agent_config_min_response_tokens_flows_into_execution_config(self):
+        agent_config = AgentConfig(min_response_tokens=768)
+
+        assert ExecutionConfig.from_agent_config(agent_config).min_response_tokens == 768
+
+    def test_agent_config_rejects_negative_min_response_tokens(self):
+        with pytest.raises(ValueError):
+            AgentConfig(min_response_tokens=-1)
 
     def test_normalize_tool_call_mode_logs_legacy_alias_warning_once(self, caplog):
         """Legacy structured aliases should emit a one-time compatibility warning."""
@@ -103,6 +115,10 @@ class TestExecutionConfig:
         """Invalid tool_call_mode values should raise ValueError."""
         with pytest.raises(ValueError):
             ExecutionConfig(tool_call_mode="json")
+
+    def test_execution_config_rejects_negative_min_response_tokens(self):
+        with pytest.raises(ValueError, match="min_response_tokens must be non-negative"):
+            ExecutionConfig(min_response_tokens=-1)
 
     @pytest.mark.parametrize(
         ("api_type", "expected_provider"),

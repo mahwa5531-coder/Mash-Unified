@@ -901,7 +901,9 @@ class ContextCompactionMiddleware(Middleware):
                 shutdown_event=params.shutdown_event,
             )
             text = (response.content or "").strip() if response else ""
-            return text if text else "NONE"
+            if not text:
+                raise RuntimeError("Emergency summary LLM returned an empty summary")
+            return text
 
         return summarize_fn
 
@@ -970,21 +972,6 @@ class ContextCompactionMiddleware(Middleware):
 
             after_tokens = self._estimate_tokens(compacted_messages, params.tools)
 
-            # RFC-0021: (emergency strategy )
-            emergency_strategy_name = self.emergency_compaction_strategy.name
-            compacted_messages = self._maybe_archive_compaction(
-                agent_state=params.agent_state,
-                messages_before=list(original_messages),
-                messages_after=compacted_messages,
-                tokens_before=before_tokens,
-                tokens_after=after_tokens,
-                trigger_reason="provider_context_overflow",
-                strategy_name=emergency_strategy_name,
-            )
-
-            self._compact_count += 1
-            self._total_messages_removed += len(original_messages) - len(compacted_messages)
-
             if after_tokens is not None and self.max_context_tokens is not None and after_tokens >= self.max_context_tokens:
                 logger.error(
                     "[ContextCompactionMiddleware] Emergency compaction result still exceeds context limit: %d/%d",
@@ -1006,6 +993,28 @@ class ContextCompactionMiddleware(Middleware):
                 raise RuntimeError(
                     f"maximum context length exceeded after emergency compaction ({after_tokens}/{self.max_context_tokens})"
                 ) from exc
+
+            # RFC-0021: archive only an accepted candidate; drop the hint if it pushes past the limit.
+            emergency_strategy_name = self.emergency_compaction_strategy.name
+            archived_messages = self._maybe_archive_compaction(
+                agent_state=params.agent_state,
+                messages_before=list(original_messages),
+                messages_after=compacted_messages,
+                tokens_before=before_tokens,
+                tokens_after=after_tokens,
+                trigger_reason="provider_context_overflow",
+                strategy_name=emergency_strategy_name,
+            )
+            archived_tokens = self._estimate_tokens(archived_messages, params.tools)
+            if (
+                self.max_context_tokens is None
+                or (archived_tokens is not None and archived_tokens < self.max_context_tokens)
+            ):
+                compacted_messages = archived_messages
+                after_tokens = archived_tokens
+
+            self._compact_count += 1
+            self._total_messages_removed += len(original_messages) - len(compacted_messages)
 
             token_stats = f", tokens {before_tokens} -> {after_tokens}" if before_tokens is not None and after_tokens is not None else ""
 

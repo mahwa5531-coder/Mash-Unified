@@ -26,6 +26,7 @@ export function ToolTimelineRow({
   if (entry.type === 'file_read' || entry.type === 'folder_view') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const rawPath = entry.data?.filePath || entry.data?.filename || entry.data?.folderPath || entry.data?.foldername || '';
     const filePath = rawPath && rawPath !== 'file' ? rawPath : '';
@@ -39,6 +40,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       if (toolAction && baseName && baseName !== 'file' && toolAction.toLowerCase().includes(baseName.toLowerCase())) {
         label = 'Analysing';
@@ -86,6 +89,7 @@ export function ToolTimelineRow({
   if (entry.type === 'edit') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const rawPath = entry.data?.filePath || entry.data?.filename || '';
     const filePath = rawPath && rawPath !== 'file' ? rawPath : '';
@@ -99,6 +103,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       if (toolAction && baseName && baseName !== 'file' && toolAction.toLowerCase().includes(baseName.toLowerCase())) {
         label = 'Editing';
@@ -146,6 +152,7 @@ export function ToolTimelineRow({
   if (entry.type === 'web_search') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const query = entry.data?.query || 'query';
     const toolAction = entry.data?.toolAction || entry.data?.tool?.toolAction;
@@ -156,6 +163,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       label = toolAction || 'Searching web';
     } else {
@@ -197,6 +206,7 @@ export function ToolTimelineRow({
   if (entry.type === 'web_fetch') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const url = entry.data?.url || 'url';
     const toolAction = entry.data?.toolAction || entry.data?.tool?.toolAction;
@@ -207,6 +217,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       label = toolAction || 'Fetching web';
     } else {
@@ -248,6 +260,7 @@ export function ToolTimelineRow({
   if (entry.type === 'code_search' || entry.type === 'search') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const pattern = entry.data?.pattern || 'query';
     const toolAction = entry.data?.toolAction || entry.data?.tool?.toolAction;
@@ -258,6 +271,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       label = toolAction || 'Searching';
     } else {
@@ -304,6 +319,7 @@ export function ToolTimelineRow({
   if (entry.type === 'task') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const toolAction = entry.data?.toolAction || entry.data?.tool?.toolAction;
     const toolSummary = entry.data?.toolSummary || entry.data?.tool?.toolSummary;
@@ -314,6 +330,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       label = toolAction || 'Running';
     } else {
@@ -346,6 +364,7 @@ export function ToolTimelineRow({
   if (entry.type === 'subagent') {
     const isRunning = isToolRunning(entry.data?.tool, isStreaming);
     const isCancelled = entry.data?.tool?.status === 'cancelled';
+    const isUnknown = entry.data?.tool?.status === 'unknown';
     const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
     const toolAction = entry.data?.toolAction || entry.data?.tool?.toolAction;
     const toolSummary = entry.data?.toolSummary || entry.data?.tool?.toolSummary;
@@ -356,6 +375,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       label = toolAction || 'Running subagent';
     } else {
@@ -392,6 +413,7 @@ export function ToolTimelineRow({
       : 'Action';
     const isRunning = isToolRunning(t, isStreaming);
     const isCancelled = t?.status === 'cancelled';
+    const isUnknown = t?.status === 'unknown';
     const isDenied = t?.status === 'denied' || t?.decision === 'deny';
     const toolAction = entry.data?.toolAction || t?.toolAction;
     const toolSummary = entry.data?.toolSummary || t?.toolSummary;
@@ -401,6 +423,8 @@ export function ToolTimelineRow({
       label = 'Cancelled by user';
     } else if (isCancelled) {
       label = 'Cancelled';
+    } else if (isUnknown) {
+      label = toolSummary || 'Outcome unknown';
     } else if (isRunning) {
       label = toolAction || 'Executing';
     } else {

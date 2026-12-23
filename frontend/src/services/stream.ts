@@ -143,7 +143,7 @@ export async function streamQuery(
   const { toolArgBuffers, toolCallNames, completedToolIds } = streamProgress;
   let currentRunId = streamProgress.currentRunId;
 
-  const finalizeRunningTools = (status: "completed" | "cancelled" = "completed") => {
+  const finalizeRunningTools = (status: "completed" | "cancelled" | "unknown" = "completed") => {
     if (!onToolCall) return;
     for (const callId of Object.keys(toolCallNames)) {
       if (!completedToolIds.has(callId)) {
@@ -154,9 +154,18 @@ export async function streamQuery(
           id: callId,
           name: toolCallNames[callId],
           args: finalArgs,
-          output: status === "cancelled" ? "Execution interrupted." : "Done.",
+          output:
+            status === "cancelled"
+              ? "Execution interrupted."
+              : status === "unknown"
+              ? "The prior process stopped before this tool result was recorded. The tool may have completed. Verify the current state before repeating it."
+              : "Done.",
           status: status,
-          ...(toolSummary ? { toolSummary } : {}),
+          ...(status === "unknown"
+            ? { toolSummary: "Outcome unknown. Verify current state before retrying." }
+            : toolSummary
+            ? { toolSummary }
+            : {}),
           ...(toolAction ? { toolAction } : {}),
         });
         completedToolIds.add(callId);
@@ -460,7 +469,7 @@ export async function streamQuery(
 
           // 8. Errors — clean normalization avoiding raw JSON envelope dumps in chat
           else if (eventType === "RUN_ERROR" || eventType === "TRANSPORT_ERROR") {
-            finalizeRunningTools("cancelled");
+            finalizeRunningTools("unknown");
             const errStr = event.message || data.message || event.error_message || data.error_message || data.error || "Unknown error";
             if (typeof window !== 'undefined' && (String(errStr).includes("401") || String(errStr).toLowerCase().includes("unauthorized"))) {
               window.dispatchEvent(new CustomEvent('mash:auth_expired'));
@@ -548,7 +557,7 @@ export async function streamQuery(
       formatted = formatErrorMessage(err?.message || String(err));
     }
 
-    finalizeRunningTools("cancelled");
+    finalizeRunningTools("unknown");
     if (onError) {
       onError(formatted);
     } else {

@@ -62,7 +62,7 @@ def scripted_model(
             last = str(messages[-1].get("content", ""))
             prompt = str(messages)
             marker = "ALPHA_ONLY" if "ALPHA_ONLY" in prompt else "BETA_ONLY"
-            is_summary = "Write a continuation summary" in last
+            is_summary = "Summarize the conversation above" in last
             requests.append((is_summary, body))
             if len(requests) == fail_on_call:
                 self.send_response(503)
@@ -435,6 +435,56 @@ def test_provider_failure_after_tool_does_not_repeat_completed_tool(storage, tmp
                 assert (tmp_path / "record.txt").read_text(encoding="utf-8") == "record created"
             finally:
                 await engine.dispose()
+
+        asyncio.run(exercise())
+        assert len(requests) == 3
+        assert any(message.get("role") == "tool" for message in requests[-1][1]["messages"])
+
+
+def test_manual_continue_after_runtime_reopen_starts_new_run_without_repeating_tool(tmp_path):
+    calls = []
+
+    def record_blob(size):
+        calls.append(size)
+        (tmp_path / "record.txt").write_text("record created", encoding="utf-8")
+        return {"record": "created"}
+
+    tool = record_tool(record_blob)
+    with scripted_model(tool_scenario=True, fail_on_call=2) as (url, requests, _, _):
+        config = AgentConfig(
+            name="manual_continue_reopen_test",
+            system_prompt="Complete the user's task using the available tools.",
+            llm_config=LLMConfig(model="local-test", base_url=url, api_key="local", max_retries=0, timeout=15),
+            tools=[tool], tool_call_mode="openai", retry_attempts=1,
+        )
+        database_url = f"sqlite+aiosqlite:///{(tmp_path / 'restart.sqlite').as_posix()}"
+        common = {"user_id": "local_user", "session_id": "manual_continue_session"}
+
+        async def exercise():
+            first_engine = SQLDatabaseEngine.from_url(database_url)
+            first_transport = LocalTransport(engine=first_engine, config=None, default_agent_config=config)
+            try:
+                failed = [event async for event in first_transport.handle_streaming_request(
+                    **common, message="Execute record", run_id="interrupted_run",
+                )]
+                assert event_type(failed[-1]) == "RUN_ERROR"
+                assert calls == [12000]
+            finally:
+                await first_engine.dispose()
+
+            # A replacement runtime loads the persisted session, and Continue
+            # supplies a fresh run ID instead of replaying the old execution.
+            second_engine = SQLDatabaseEngine.from_url(database_url)
+            second_transport = LocalTransport(engine=second_engine, config=None, default_agent_config=config)
+            try:
+                continued = [event async for event in second_transport.handle_streaming_request(
+                    **common, message=[], run_id="manual_continue_run",
+                )]
+                assert event_type(continued[-1]) == "RUN_FINISHED"
+                assert calls == [12000]
+                assert (tmp_path / "record.txt").read_text(encoding="utf-8") == "record created"
+            finally:
+                await second_engine.dispose()
 
         asyncio.run(exercise())
         assert len(requests) == 3

@@ -19,6 +19,10 @@ assert.equal(render({ retryAttempt: MAX_STREAM_RETRY_ATTEMPTS + 1 }), '');
 const cancelled = render({ status: 'aborted', retryAttempt: 1 });
 assert.ok(cancelled.includes('User cancelled the agent.'));
 assert.ok(!cancelled.includes('Retrying'));
+const interrupted = render({ status: 'interrupted', isLast: true, isStreaming: false, onContinue: () => {} });
+assert.ok(interrupted.includes('runtime stopped before this run finished'));
+assert.ok(interrupted.includes('Continue'));
+assert.ok(!render({ status: 'interrupted', isLast: false, onContinue: () => {} }).includes('<button'));
 
 const network = { status: 'error', error: 'Network connection lost', onContinue: () => {} };
 const latest = render({ ...network, isLast: true, isStreaming: false });

@@ -277,7 +277,7 @@ class SlidingWindowCompaction:
     def _prepare_compaction(
         self,
         messages: list[Message],
-    ) -> tuple[list[Message], list[Message], list[list[Message]], list[list[Message]], str] | None:
+    ) -> tuple[list[Message], list[Message], list[list[Message]], list[list[Message]], str, Message | None] | None:
         result: list[Message] = []
         start_idx = 0
         if self.keep_system and messages and messages[0].role == Role.SYSTEM:
@@ -297,12 +297,16 @@ class SlidingWindowCompaction:
 
         groups_to_compress = groups[:-keep_count]
         groups_to_keep = groups[-keep_count:]
+        pinned_user_msg = next(
+            (msg for group in reversed(groups) for msg in reversed(group) if msg.role == Role.USER and not msg.metadata.get("isSummary")),
+            None,
+        )
         all_compressed_messages: list[Message] = []
         if self.keep_system and messages and messages[0].role == Role.SYSTEM:
             all_compressed_messages.append(messages[0])
         for group_msgs in groups_to_compress:
-            all_compressed_messages.extend(group_msgs)
-        return result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name
+            all_compressed_messages.extend(msg for msg in group_msgs if msg is not pinned_user_msg)
+        return result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name, pinned_user_msg
 
     def _finalize_compaction(
         self,
@@ -313,6 +317,7 @@ class SlidingWindowCompaction:
         summary: str,
         group_name: str,
         label: str,
+        pinned_user_msg: Message | None = None,
     ) -> list[Message]:
         if self._last_compact_used_fallback:
             logger.warning(
@@ -320,7 +325,7 @@ class SlidingWindowCompaction:
                 label,
             )
             return messages.copy()
-        self._inject_summary(result, groups_to_keep, summary)
+        self._inject_summary(result, groups_to_keep, summary, pinned_user_msg=pinned_user_msg)
         input_tokens = self.token_counter.count_tokens(messages)
         summary_tokens = self.token_counter.count_tokens(result)
         if summary_tokens >= input_tokens:
@@ -355,10 +360,17 @@ class SlidingWindowCompaction:
         if prepared is None:
             logger.info("[SlidingWindowCompaction] Skipping: group count <= keep window")
             return messages.copy()
-        result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name = prepared
+        result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name, pinned_user_msg = prepared
         summary = self._generate_summary_safe(all_compressed_messages)
         return self._finalize_compaction(
-            messages, result, groups_to_compress, groups_to_keep, summary, group_name, "Compaction"
+            messages,
+            result,
+            groups_to_compress,
+            groups_to_keep,
+            summary,
+            group_name,
+            "Compaction",
+            pinned_user_msg=pinned_user_msg,
         )
 
     async def compact_async(
@@ -373,10 +385,17 @@ class SlidingWindowCompaction:
         if prepared is None:
             logger.info("[SlidingWindowCompaction] Skipping async: group count <= keep window")
             return messages.copy()
-        result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name = prepared
+        result, all_compressed_messages, groups_to_compress, groups_to_keep, group_name, pinned_user_msg = prepared
         summary = await self._generate_summary_safe_async(all_compressed_messages)
         return self._finalize_compaction(
-            messages, result, groups_to_compress, groups_to_keep, summary, group_name, "Async compaction"
+            messages,
+            result,
+            groups_to_compress,
+            groups_to_keep,
+            summary,
+            group_name,
+            "Async compaction",
+            pinned_user_msg=pinned_user_msg,
         )
 
     async def _generate_summary_safe_async(self, messages: list[Message]) -> str:
@@ -659,21 +678,36 @@ class SlidingWindowCompaction:
         result: list[Message],
         groups_to_keep: list[list[Message]],
         summary: str,
+        *,
+        pinned_user_msg: Message | None = None,
     ) -> None:
         """Inject summary into the message list, always near the beginning.
 
-        When the first message of the kept groups is a USER message, the
-        summary is merged into it (preserving the original user content).
-        Otherwise a standalone summary USER message is inserted before the
-        kept groups so that the LLM always sees the context summary early in
-        the conversation — not buried at the end after a long tool-call chain.
+        When a real user message is pinned, the summary is always a separate
+        message and the original user message is preserved unchanged. Legacy
+        callers without a pinned message retain the existing merge behavior.
 
         Args:
             result: Result message list to append to (modified in place).
             groups_to_keep: Groups of messages to keep.
             summary: Summary text to inject.
+            pinned_user_msg: Latest real user message to preserve unchanged.
         """
         summary_prefix = with_handoff_prefix(summary)
+
+        if pinned_user_msg is not None:
+            summary_msg = Message(role=Role.USER, content=[TextBlock(text=summary_prefix)])
+            summary_msg.metadata["isSummary"] = True
+            if self._session_id is not None:
+                summary_msg.metadata["session_id"] = self._session_id
+            result.append(summary_msg)
+
+            pinned_is_kept = any(msg is pinned_user_msg for group in groups_to_keep for msg in group)
+            if not pinned_is_kept:
+                result.append(pinned_user_msg)
+            for group_msgs in groups_to_keep:
+                result.extend(group_msgs)
+            return
 
         # 1. 判断保留组的第一条消息是否为真正的 USER 消息
         first_kept_msg: Message | None = None

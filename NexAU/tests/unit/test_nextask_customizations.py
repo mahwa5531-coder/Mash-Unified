@@ -261,7 +261,7 @@ class TestContextCompactionTokenFallback:
         hook_input = Mock(spec=AfterModelHookInput)
         hook_input.model_response = mock_response
         result = mw._get_current_tokens(hook_input)
-        assert result == 400
+        assert result == 600
 
     def test_get_current_tokens_none_when_no_usage(self):
         mw = self._make_middleware()

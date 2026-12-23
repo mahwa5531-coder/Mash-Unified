@@ -15,6 +15,7 @@
 """Unit tests for transport base class."""
 
 import asyncio
+import time
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -418,6 +419,25 @@ class TestTransportBase:
                     message=[], user_id="intruder", session_id="session_owner", run_id="run_scoped"
                 ):
                     pass
+
+        asyncio.run(run_test())
+
+    def test_active_stream_query_excludes_finished_replayable_run(self, transport):
+        """Transcript reload distinguishes a live run from a finished replay window."""
+        from nexau.archs.transports.base import _StreamRun
+
+        run = _StreamRun(run_id="run_status", user_id="owner", session_id="session_status", done=False)
+        transport._stream_runs[run.run_id] = run
+
+        async def run_test():
+            assert await transport.is_stream_run_active(
+                run_id=run.run_id, user_id=run.user_id, session_id=run.session_id,
+            )
+            run.done = True
+            run.finished_at = time.monotonic()
+            assert not await transport.is_stream_run_active(
+                run_id=run.run_id, user_id=run.user_id, session_id=run.session_id,
+            )
 
         asyncio.run(run_test())
 

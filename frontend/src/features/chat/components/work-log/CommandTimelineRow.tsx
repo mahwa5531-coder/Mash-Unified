@@ -43,6 +43,7 @@ export function CommandTimelineRow({
 
   const isRunning = isToolRunning(entry.data?.tool, isStreaming);
   const isCancelled = entry.data?.tool?.status === 'cancelled';
+  const isUnknown = entry.data?.tool?.status === 'unknown';
   const isDenied = entry.data?.tool?.status === 'denied' || entry.data?.tool?.decision === 'deny';
   const isQueued = entry.data?.status === 'queued' || entry.data?.tool?.status === 'queued_approval';
   const toolId = String(entry.data?.tool?.id || entry.id);
@@ -86,6 +87,9 @@ export function CommandTimelineRow({
   } else if (isCancelled) {
     displayLabel = 'Cancelled';
     showCmd = true;
+  } else if (isUnknown) {
+    displayLabel = cleanSummary || 'Outcome unknown';
+    showCmd = !cleanSummary;
   } else if (isQueued) {
     displayLabel = 'Queued (awaiting prior approval)';
     showCmd = true;

@@ -112,3 +112,59 @@ def test_main_agent_summary_and_tool_output_configuration(monkeypatch):
         for message in result
         for block in message.content
     )
+
+
+def test_compaction_preserves_audit_mutation_results():
+    """Old observations can compact while audit writes and recent evidence remain exact."""
+    from nexau.core.messages import Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
+    from nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.compact_tool_result import (
+        ToolResultCompaction,
+    )
+    strategy = ToolResultCompaction(
+        keep_iterations=2,
+        compactable_tools=frozenset({"audit_skill_tool", "view_file"}),
+    )
+
+    messages = [
+        Message(role=Role.SYSTEM, content=[TextBlock(text="Audit system instructions")]),
+        Message(role=Role.USER, content=[TextBlock(text="Prepare the audit evidence")]),
+        Message(role=Role.ASSISTANT, content=[
+            ToolUseBlock(id="call_observe", name="audit_skill_tool", input={}),
+            ToolUseBlock(id="call_write", name="write_file", input={"path": "working_paper.md"}),
+            ToolUseBlock(id="call_replace", name="replace_file_content", input={"path": "working_paper.md"}),
+            ToolUseBlock(id="call_report", name="create_audit_report", input={"path": "audit_report.md"}),
+        ]),
+        Message(role=Role.TOOL, content=[
+            ToolResultBlock(tool_use_id="call_observe", content="Old read-only audit observations " * 150, is_error=False),
+            ToolResultBlock(tool_use_id="call_write", content="Successfully wrote working_paper.md", is_error=False),
+            ToolResultBlock(tool_use_id="call_replace", content="Successfully replaced 2 sections", is_error=False),
+            ToolResultBlock(tool_use_id="call_report", content="Created audit_report.md", is_error=False),
+        ]),
+        Message(role=Role.USER, content=[TextBlock(text="Verify the final evidence")]),
+        Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="call_recent", name="view_file", input={"path": "working_paper.md"})]),
+        Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="call_recent", content="Recent audit evidence", is_error=False)]),
+        Message(role=Role.USER, content=[TextBlock(text="Check the report again")]),
+        Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="call_report_recent", name="view_file", input={"path": "audit_report.md"})]),
+        Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="call_report_recent", content="Report contents verified", is_error=False)]),
+        Message(role=Role.ASSISTANT, content=[TextBlock(text="Review complete")]),
+    ]
+
+    compacted = strategy.compact(messages)
+
+    def result(tool_id: str) -> ToolResultBlock:
+        return next(
+            block for message in compacted if message.role == Role.TOOL
+            for block in message.content
+            if isinstance(block, ToolResultBlock) and block.tool_use_id == tool_id
+        )
+
+    assert result("call_observe").content == "Tool call result has been compacted"
+    assert result("call_observe").raw_output == {"result": "Old read-only audit observations " * 150}
+    assert result("call_write").content == "Successfully wrote working_paper.md"
+    assert result("call_replace").content == "Successfully replaced 2 sections"
+    assert result("call_report").content == "Created audit_report.md"
+    assert result("call_report_recent").content == "Report contents verified"
+    assert any(
+        isinstance(block, TextBlock) and "Audit system instructions" in block.text
+        for message in compacted for block in message.content
+    )

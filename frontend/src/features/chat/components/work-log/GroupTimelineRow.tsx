@@ -20,18 +20,23 @@ export function GroupTimelineRow({
 }: GroupTimelineRowProps) {
   const isRunning = Boolean(entry.data?.isRunning);
   const isCancelled = Boolean(entry.data?.isCancelled);
+  const hasUnknown = Boolean(
+    entry.items?.some((item) => item?.data?.tool?.status === 'unknown')
+  );
   const expanded = isGroupExpanded;
 
   let label = '';
   if (entry.type === 'command_group') {
-    const verb = isCancelled ? 'Cancelled' : isRunning ? 'Running' : 'Ran';
+    const verb = isCancelled ? 'Cancelled' : isRunning ? 'Running' : hasUnknown ? 'Outcome unknown for' : 'Ran';
     label = `${verb} ${entry.data?.count || entry.items?.length || 0} commands`;
   } else if (entry.type === 'edit_group') {
-    const verb = isCancelled ? 'Cancelled' : isRunning ? 'Editing' : 'Edited';
+    const verb = isCancelled ? 'Cancelled' : isRunning ? 'Editing' : hasUnknown ? 'Outcome unknown for' : 'Edited';
     label = `${verb} ${entry.data?.count || entry.items?.length || 0} files`;
   } else {
     const rawLabel = entry.data?.label || `${entry.data?.count || entry.items?.length || 0} files`;
-    if (/^(Ran|Searched|Explored|Exploring|Running|Cancelled)\b/i.test(rawLabel)) {
+    if (hasUnknown && !isRunning && !isCancelled) {
+      label = `Outcome unknown for ${rawLabel.replace(/^(Ran|Searched|Explored|Exploring|Running|Cancelled)\s+/i, '')}`;
+    } else if (/^(Ran|Searched|Explored|Exploring|Running|Cancelled)\b/i.test(rawLabel)) {
       label = rawLabel;
     } else {
       const isSearch = rawLabel.includes('search');

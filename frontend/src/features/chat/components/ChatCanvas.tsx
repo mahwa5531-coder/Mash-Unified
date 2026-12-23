@@ -333,9 +333,9 @@ export default function ChatCanvas({
   }, [showQuotaBanner, authUser?.plan, authUser?.quota, lastAiMsg?.error, isStreaming, turns.length]);
 
   const handleContinue = useCallback(() => {
-    // Reattach to the same runtime run using its client request ID and event
-    // cursor. This must not create a second user turn or agent execution.
-    send('', false, false, undefined, false, true);
+    // Continue is a user-approved new run over the session's saved context.
+    // Reattachment to a still-live run is handled by the automatic retry path.
+    send('', false, false, undefined, true, false);
     scrollDomToBottom();
   }, [send, scrollDomToBottom]);
 

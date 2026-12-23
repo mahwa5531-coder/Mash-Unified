@@ -55,6 +55,8 @@ assert.strictEqual(isToolRunning(finishedTool, false), false, "Completed tool wi
 assert.strictEqual(isToolRunning(pendingOutputTool, true), true, "Streaming tool without output must return true");
 assert.strictEqual(isToolRunning(deliveredTool, true), false, "Tool with delivered output must return false immediately");
 assert.strictEqual(isToolRunning(pendingOutputTool, false), false, "Tool with stream ended must NOT stay running");
+assert.strictEqual(isToolRunning({ name: 'write_file', status: 'unknown', output: 'Verify current state' }, true), false,
+  "Unknown tool outcome is terminal and must not render as still running");
 console.log("  -> PASSED: All tool spinner states correctly resolve without sticking on running");
 
 // Test 4: Module-level multi-session store isolation
