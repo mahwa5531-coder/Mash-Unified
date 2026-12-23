@@ -1,7 +1,7 @@
 # Copyright (c) Mash. All rights reserved.
 """Shielded SSE streamer service and payload schemas for Mash Desktop Connector.
 
-Manages 15-second heartbeat keepalive shield, client disconnect cancellation,
+Manages 15-second heartbeat keepalive shield, client disconnect reattachment,
 typed TOOL_CALL_PENDING_APPROVAL event dispatching, and shielded post-stream
 view synchronization.
 """
@@ -26,7 +26,8 @@ from nexau.archs.main_sub.context_value import ContextValue
 from nexau.archs.session.models import SessionModel
 from nexau.archs.session.orm import ComparisonFilter
 from nexau.archs.session.steering import clear_steering_messages
-from pydantic import BaseModel
+from nexau.archs.transports.base import TransportBase
+from pydantic import BaseModel, Field
 
 from app.dependencies import get_engine
 from app.paths import validate_safe_id
@@ -59,14 +60,17 @@ class StreamQueryPayload(BaseModel):
     variables: dict[str, Any] | None = None
     user_id: str | None = "default_user"
     client_request_id: str | None = None
+    after_event_seq: int = Field(default=0, ge=0)
+    reattach: bool = False
 
 
 # In-memory turn idempotency registry to deduplicate retried /stream requests
 @dataclass
 class _TurnExecutionRecord:
     session_id: str
-    status: str  # "executing" | "completed" | "cancelled" | "failed"
-    done_event: asyncio.Event = field(default_factory=asyncio.Event)
+    user_id: str
+    ready_event: asyncio.Event = field(default_factory=asyncio.Event)
+    run_kwargs: dict[str, Any] | None = None
     created_at: float = field(default_factory=time.time)
 
 
@@ -75,7 +79,7 @@ _request_idempotency_store: dict[str, _TurnExecutionRecord] = {}
 
 def _cleanup_idempotency_store() -> None:
     now = time.time()
-    stale = [k for k, v in _request_idempotency_store.items() if now - v.created_at > 600.0]
+    stale = [k for k, v in _request_idempotency_store.items() if v.ready_event.is_set() and now - v.created_at > 600.0]
     for k in stale:
         _request_idempotency_store.pop(k, None)
 
@@ -149,6 +153,7 @@ async def generate_chat_sse_stream(
     last_run_id = last_run_id_hint
     run_started_emitted = False
     pending_flushed = False
+    stream_completed = False
 
     try:
         while True:
@@ -221,10 +226,7 @@ async def generate_chat_sse_stream(
             except TimeoutError:
                 yield ": heartbeat\n\n"
             except StopAsyncIteration:
-                if client_request_id and client_request_id in _request_idempotency_store:
-                    rec = _request_idempotency_store[client_request_id]
-                    rec.status = "completed"
-                    rec.done_event.set()
+                stream_completed = True
                 if sm and session_id and not pending_flushed:
                     with contextlib.suppress(Exception):
                         for ptc_id, ptc in (await sm.get_pending_tool_calls(user_id=user_id, session_id=session_id) or {}).items():
@@ -233,34 +235,11 @@ async def generate_chat_sse_stream(
                         pending_flushed = True
                 break
     except (asyncio.CancelledError, GeneratorExit):
-        if client_request_id and client_request_id in _request_idempotency_store:
-            rec = _request_idempotency_store[client_request_id]
-            if rec.status == "executing":
-                rec.status = "cancelled"
-                rec.done_event.set()
         if not anext_task.done():
             anext_task.cancel()
-        logger.info("Client disconnected from stream for session %s. Stopping agent.", session_id)
-        if agent is not None:
-            with contextlib.suppress(Exception):
-                if hasattr(agent, "handle_stop_request"):
-                    await agent.handle_stop_request(user_id=user_id, session_id=session_id, force=True)
-                elif hasattr(agent, "stop"):
-                    await agent.stop()
-        raise
-    except Exception:
-        if client_request_id and client_request_id in _request_idempotency_store:
-            rec = _request_idempotency_store[client_request_id]
-            if rec.status == "executing":
-                rec.status = "failed"
-                rec.done_event.set()
+        logger.info("Client disconnected from stream for session %s; agent run remains active for reattachment.", session_id)
         raise
     finally:
-        if client_request_id and client_request_id in _request_idempotency_store:
-            rec = _request_idempotency_store[client_request_id]
-            if rec.status == "executing":
-                rec.status = "completed"
-                rec.done_event.set()
         if not anext_task.done():
             anext_task.cancel()
         if eng and session_id:
@@ -271,11 +250,12 @@ async def generate_chat_sse_stream(
                         cur.updated_at = now
                         ctx = dict(cur.context or {})
                         ctx["updated_at"] = now.isoformat()
+                        ctx["last_user_view_time"] = now.isoformat()
                         ctx["file_mtimes"] = collect_tracked_file_mtimes(ctx)
                         cur.context = ctx
                         await eng.update(cur)
                 await asyncio.shield(_sync())
-        if session_id:
+        if session_id and stream_completed:
             with contextlib.suppress(Exception):
                 clear_steering_messages(session_id)
 
@@ -306,42 +286,54 @@ async def stream_chat_query(
     user_prompt = (payload.messages or payload.message or "").strip()
     resolved_context["_raw_message"] = user_prompt
 
-    # Handle client_request_id turn idempotency across /stream retries
+    # A client request ID identifies one runtime run. Repeated POSTs subscribe
+    # to the same run and replay events after after_event_seq.
     req_id = payload.client_request_id
+    if payload.reattach and not req_id:
+        raise HTTPException(status_code=400, detail="reattach requires client_request_id")
     if req_id:
         _cleanup_idempotency_store()
         existing = _request_idempotency_store.get(req_id)
         if existing:
-            if existing.status == "completed":
-                logger.info("Request %s already completed for session %s. Returning idempotent completion frame.", req_id, sid)
-                async def _completed_stream():
-                    yield f"data: {json.dumps({'type': 'STATUS', 'status': 'already_completed'})}\n\n"
-                    yield "data: [DONE]\n\n"
-                return StreamingResponse(_completed_stream(), media_type="text/event-stream")
+            if existing.session_id != sid or existing.user_id != user_id:
+                raise HTTPException(status_code=409, detail="client_request_id belongs to another user or session")
+            if not existing.ready_event.is_set():
+                try:
+                    await asyncio.wait_for(existing.ready_event.wait(), timeout=10.0)
+                except TimeoutError as exc:
+                    raise HTTPException(status_code=503, detail="Original request is still being prepared; retry reattachment.") from exc
+            if existing.run_kwargs is None:
+                raise HTTPException(status_code=409, detail="Original request did not start an agent run; send it again.")
+            run_kwargs = {
+                **existing.run_kwargs,
+                "after_event_seq": payload.after_event_seq,
+                "reattach": payload.reattach,
+            }
+            logger.info("Reattaching to request %s for session %s after event %d", req_id, sid, payload.after_event_seq)
+            return build_shielded_chat_stream(
+                request, server, run_kwargs, user_id, sid,
+                sm=getattr(server, "_session_manager", None),
+                eng=None,
+                client_request_id=req_id,
+            )
+        # The preparation record can expire while a long-running agent is
+        # still active. The runtime owns the run and its replay window.
+        if isinstance(server, TransportBase):
+            try:
+                has_run = await server.has_stream_run(run_id=req_id, user_id=user_id, session_id=sid)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if has_run:
+                return build_shielded_chat_stream(
+                    request, server,
+                    {"message": [], "user_id": user_id, "session_id": sid, "run_id": req_id,
+                     "after_event_seq": payload.after_event_seq, "reattach": True},
+                    user_id, sid, sm=server._session_manager, client_request_id=req_id,
+                )
+        if payload.reattach or payload.after_event_seq > 0:
+            raise HTTPException(status_code=410, detail="Run replay state expired; reload the session history before continuing.")
 
-            if existing.status == "executing":
-                logger.info("Request %s is currently executing for session %s. Yielding in-flight wait without duplicate execution.", req_id, sid)
-                async def _in_flight_stream():
-                    try:
-                        while not existing.done_event.is_set():
-                            if request is not None and await request.is_disconnected():
-                                break
-                            try:
-                                await asyncio.wait_for(existing.done_event.wait(), timeout=5.0)
-                            except TimeoutError:
-                                yield ": heartbeat\n\n"
-                        if existing.status == "failed":
-                            yield f"data: {json.dumps({'type': 'RUN_ERROR', 'message': 'Original execution failed'})}\n\n"
-                        elif existing.status == "cancelled":
-                            yield f"data: {json.dumps({'type': 'RUN_ERROR', 'message': 'Original execution cancelled'})}\n\n"
-                        else:
-                            yield f"data: {json.dumps({'type': 'STATUS', 'status': 'already_completed'})}\n\n"
-                        yield "data: [DONE]\n\n"
-                    except (asyncio.CancelledError, GeneratorExit):
-                        pass
-                return StreamingResponse(_in_flight_stream(), media_type="text/event-stream")
-
-        _request_idempotency_store[req_id] = _TurnExecutionRecord(session_id=sid, status="executing")
+        _request_idempotency_store[req_id] = _TurnExecutionRecord(session_id=sid, user_id=user_id)
 
     try:
         from nexau.archs.platform.crypto_vault import _IN_MEMORY_AUTH_META
@@ -400,11 +392,26 @@ async def stream_chat_query(
                         break
                     await asyncio.sleep(0.05)
 
-        run_kwargs = {"message": effective_prompt or [], "user_id": user_id, "agent_config": cfg, "session_id": sid, "context": resolved_context}
+        run_kwargs = {
+            "message": effective_prompt or [],
+            "user_id": user_id,
+            "agent_config": cfg,
+            "session_id": sid,
+            "context": resolved_context,
+            "run_id": req_id,
+            "after_event_seq": payload.after_event_seq,
+            "reattach": payload.reattach,
+        }
         if payload.variables:
             run_kwargs["variables"] = payload.variables
-        return build_shielded_chat_stream(request, server, run_kwargs, user_id, sid, sm=sm, eng=eng, client_request_id=req_id)
-    except Exception:
         if req_id and req_id in _request_idempotency_store:
-            _request_idempotency_store.pop(req_id, None)
+            record = _request_idempotency_store[req_id]
+            record.run_kwargs = run_kwargs
+            record.ready_event.set()
+        return build_shielded_chat_stream(request, server, run_kwargs, user_id, sid, sm=sm, eng=eng, client_request_id=req_id)
+    except BaseException:
+        if req_id and req_id in _request_idempotency_store:
+            record = _request_idempotency_store.pop(req_id, None)
+            if record is not None:
+                record.ready_event.set()
         raise

@@ -3,6 +3,7 @@ name: nexau_main_auditor
 tool_call_mode: structured
 max_iterations: ${env.AGENT_MAX_ITERATIONS:-null}
 max_context_tokens: ${env.LLM_MAX_CONTEXT_TOKENS:-1048576}
+min_response_tokens: ${env.LLM_MIN_RESPONSE_TOKENS:-512}
 
 system_prompt: ../prompts/statutory_auditor.j2
 system_prompt_type: jinja

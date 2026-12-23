@@ -96,7 +96,7 @@ const AssistantMessage = memo(function AssistantMessage({
     return msg.content || '';
   }, [units, msg.content]);
 
-  const isCompleted = msg.status === 'completed' || msg.status === 'error' || msg.status === 'aborted';
+  const isCompleted = msg.status === 'completed' || msg.status === 'error' || msg.status === 'aborted' || msg.status === 'interrupted';
   const hasContent = Boolean(allProseText || artifacts.length > 0 || editedFilesData.files.length > 0);
   const showFooter = isCompleted && !isStreaming && hasContent;
   const lastWorklogIdx = units.reduce((acc, u, i) => (u.type === 'worklog' ? i : acc), -1);

@@ -120,7 +120,7 @@ from nexau.archs.tool.tool import (
 )
 from nexau.archs.tracer.context import TraceContext, get_current_span
 from nexau.archs.tracer.core import BaseTracer, SpanType
-from nexau.core.messages import Message, Role, ToolResultBlock, ToolUseBlock
+from nexau.core.messages import Message, ensure_tool_use_results
 from nexau.core.serializers.openai_chat import serialize_ump_to_openai_chat_payload
 
 from ..agent_state import AgentState
@@ -134,7 +134,6 @@ from .model_response import ModelResponse
 
 logger = logging.getLogger(__name__)
 
-_MISSING_TOOL_RESULT_CONTENT = "no tool result (canceled, compacted or failed)"
 _OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64
 
 OnRetryCallback = Callable[[int, int, float, str], None]
@@ -149,6 +148,16 @@ def _chat_completion_to_model_response(completion: ChatCompletion) -> ModelRespo
     message = completion.choices[0].message if completion.choices else None
     usage = _to_serializable_dict(completion.usage) if completion.usage is not None else None
     return ModelResponse.from_openai_message(message, usage=usage)
+
+
+def _build_chat_stream_completion(
+    aggregator: OpenAIChatCompletionAggregator,
+    shutdown_event: threading.Event | None,
+) -> ChatCompletion:
+    """Reject a provider stream that ended before its choices finished."""
+    if not aggregator.is_complete and not (shutdown_event and shutdown_event.is_set()):
+        raise RuntimeError("OpenAI chat stream ended before a finish reason was received")
+    return aggregator.build()
 
 
 def _resolve_run_id(model_call_params: ModelCallParams | None) -> str:
@@ -284,34 +293,6 @@ def _raw_message_metadata(payload: Any) -> dict[str, Any]:
                 res["choice_finish_reason"] = finish_reason
 
     return res
-
-
-def _ensure_tool_results(messages: list[Message]) -> list[Message]:
-    """Ensure tool_use blocks have matching tool_result blocks."""
-    if not messages:
-        return messages
-
-    tool_use_ids: set[str] = set()
-    tool_result_ids: set[str] = set()
-
-    for msg in messages:
-        for block in msg.content:
-            if isinstance(block, ToolUseBlock):
-                tool_use_ids.add(block.id)
-            elif isinstance(block, ToolResultBlock):
-                tool_result_ids.add(block.tool_use_id)
-
-    missing = tool_use_ids - tool_result_ids
-    if not missing:
-        return messages
-
-    new_messages = list(messages)
-    synthetic_results = [
-        ToolResultBlock(tool_use_id=tid, content=_MISSING_TOOL_RESULT_CONTENT, is_error=True)
-        for tid in missing
-    ]
-    new_messages.append(Message(role=Role.USER, content=synthetic_results))
-    return new_messages
 
 
 def _safe_int(val: Any) -> int | None:
@@ -505,7 +486,7 @@ class LLMCaller:
             _log_llm_debug_request(messages)
 
         logger.info(f"🧠 Calling LLM with {max_tokens} max tokens...")
-        messages = _ensure_tool_results(messages)
+        messages = ensure_tool_use_results(messages)
 
         return ModelCallParams(
             messages=messages,
@@ -751,7 +732,10 @@ class LLMCaller:
                 capped_backoff = min(backoff, self.retry_backoff_max_seconds)
                 if self.on_retry is not None:
                     self.on_retry(i + 1, self.retry_attempts, capped_backoff, str(e))
-                time.sleep(capped_backoff)
+                if params.shutdown_event is None:
+                    time.sleep(capped_backoff)
+                elif params.shutdown_event.wait(capped_backoff):
+                    return None
                 backoff = min(backoff * 2, self.retry_backoff_max_seconds)
         return None
 
@@ -862,7 +846,17 @@ class LLMCaller:
                 capped_backoff = min(backoff, self.retry_backoff_max_seconds)
                 if self.on_retry is not None:
                     self.on_retry(i + 1, self.retry_attempts, capped_backoff, str(e))
-                await asyncio.sleep(capped_backoff)
+                if params.shutdown_event is None:
+                    await asyncio.sleep(capped_backoff)
+                else:
+                    deadline = asyncio.get_running_loop().time() + capped_backoff
+                    while not params.shutdown_event.is_set():
+                        remaining = deadline - asyncio.get_running_loop().time()
+                        if remaining <= 0:
+                            break
+                        await asyncio.sleep(min(0.1, remaining))
+                    if params.shutdown_event.is_set():
+                        return None
                 backoff = min(backoff * 2, self.retry_backoff_max_seconds)
         return None
 
@@ -1029,7 +1023,7 @@ def call_llm_with_openai_chat_completion(
                                 if processed_chunk is None:
                                     continue
                                 aggregator.aggregate(processed_chunk)
-                        completion = aggregator.build()
+                        completion = _build_chat_stream_completion(aggregator, _shutdown_ev)
                         trace_ctx.set_outputs(_to_serializable_dict(completion))
                         if first_token_time is not None:
                             trace_ctx.set_attributes(
@@ -1053,7 +1047,7 @@ def call_llm_with_openai_chat_completion(
                         if processed_chunk is None:
                             continue
                         aggregator.aggregate(processed_chunk)
-                completion = aggregator.build()
+                completion = _build_chat_stream_completion(aggregator, _shutdown_ev)
                 return _chat_completion_to_model_response(completion)
 
             except Exception as exc:
@@ -1131,7 +1125,7 @@ async def call_llm_with_openai_chat_completion_async(
                             if processed_chunk is None:
                                 continue
                             aggregator.aggregate(processed_chunk)
-                    completion = aggregator.build()
+                    completion = _build_chat_stream_completion(aggregator, _shutdown_ev)
                     trace_ctx.set_outputs(_to_serializable_dict(completion))
                     if first_token_time is not None:
                         trace_ctx.set_attributes({"time_to_first_token_ms": (first_token_time - start_time) * 1000})
@@ -1150,7 +1144,7 @@ async def call_llm_with_openai_chat_completion_async(
                     if processed_chunk is None:
                         continue
                     aggregator.aggregate(processed_chunk)
-            completion = aggregator.build()
+            completion = _build_chat_stream_completion(aggregator, _shutdown_ev)
             return _chat_completion_to_model_response(completion)
 
         except Exception as exc:

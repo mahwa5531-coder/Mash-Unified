@@ -147,6 +147,10 @@ class TestLLMConfig:
         assert kwargs["timeout"].read == 34.0
         assert kwargs["max_retries"] == 5
 
+    def test_zero_client_retries_is_preserved(self):
+        config = LLMConfig(model="local-test", max_retries=0)
+        assert config.to_client_kwargs()["max_retries"] == 0
+
     def test_timeout_defaults(self):
         """Test Codex-style connect and stream idle timeout defaults."""
         config = LLMConfig(model="gpt-4o-mini")

@@ -6,6 +6,7 @@ export function isToolRunning(tool?: ToolCallItem, isStreaming?: boolean): boole
   if (
     tool.status === 'completed' ||
     tool.status === 'failed' ||
+    tool.status === 'unknown' ||
     (tool.status as string) === 'cancelled' ||
     (tool.status === 'pending_approval' && !tool.decision) ||
     tool.status === 'denied'

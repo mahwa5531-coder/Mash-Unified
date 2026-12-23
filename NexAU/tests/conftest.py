@@ -589,10 +589,6 @@ def pytest_collection_modifyitems(config, items):
         if any(keyword in item.name for keyword in ["web", "search", "api", "external"]):
             item.add_marker(pytest.mark.external)
 
-        # Add llm marker to tests that use LLM services
-        if any(keyword in item.name for keyword in ["llm", "openai", "chat"]):
-            item.add_marker(pytest.mark.llm)
-
         if explicit_llm_marker and not run_live_llm:
             item.add_marker(skip_llm)
 

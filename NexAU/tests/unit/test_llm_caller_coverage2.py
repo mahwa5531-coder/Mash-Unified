@@ -180,6 +180,21 @@ class TestCallOnceSyncSessionIdInjection:
 
 
 class TestCallWithRetry:
+    def test_stop_interrupts_retry_backoff(self, openai_config):
+        shutdown = threading.Event()
+        caller = LLMCaller(
+            Mock(), openai_config, retry_attempts=3, initial_backoff_seconds=5,
+            on_retry=lambda *_args: shutdown.set(),
+        )
+        params = Mock(force_stop_reason=None, shutdown_event=shutdown)
+        with (
+            patch.object(caller, "_call_once_sync", side_effect=RuntimeError("temporarily unavailable")) as attempt,
+            patch("time.sleep") as sleep,
+        ):
+            assert caller._call_with_retry(params) is None
+        assert attempt.call_count == 1
+        sleep.assert_not_called()
+
     def test_force_stop_returns_none(self, openai_config):
         caller = LLMCaller(Mock(), openai_config, retry_attempts=1)
         params = ModelCallParams(
@@ -265,7 +280,8 @@ class TestCallWithRetry:
         caller = LLMCaller(
             Mock(),
             openai_config,
-            retry_attempts=3,
+            retry_attempts=4,
+            initial_backoff_seconds=1,
             retry_backoff_max_seconds=3,
             on_retry=on_retry,
         )
@@ -284,17 +300,18 @@ class TestCallWithRetry:
         with (
             patch(
                 "nexau.archs.main_sub.execution.llm_caller.call_llm_with_different_client",
-                side_effect=[RuntimeError("try 1"), RuntimeError("try 2"), good_resp],
+                side_effect=[RuntimeError("try 1"), RuntimeError("try 2"), RuntimeError("try 3"), good_resp],
             ),
             patch("time.sleep") as sleep_mock,
         ):
             result = caller._call_with_retry(params)
 
         assert result is good_resp
-        assert sleep_mock.call_args_list == [call(1), call(2)]
+        assert sleep_mock.call_args_list == [call(1), call(2), call(3)]
         assert on_retry.call_args_list == [
-            call(1, 3, 1, "try 1"),
-            call(2, 3, 2, "try 2"),
+            call(1, 4, 1, "try 1"),
+            call(2, 4, 2, "try 2"),
+            call(3, 4, 3, "try 3"),
         ]
 
 
@@ -343,6 +360,26 @@ class TestCallLlmAsync:
 
 
 class TestCallWithRetryAsync:
+    @pytest.mark.anyio
+    async def test_stop_interrupts_retry_backoff(self, openai_config):
+        import asyncio
+
+        shutdown = threading.Event()
+        caller = LLMCaller(
+            Mock(), openai_config, retry_attempts=3, initial_backoff_seconds=5,
+            on_retry=lambda *_args: shutdown.set(),
+        )
+        params = Mock(force_stop_reason=None, shutdown_event=shutdown)
+        attempts = []
+
+        def fail(_params):
+            attempts.append(1)
+            raise RuntimeError("temporarily unavailable")
+
+        result = await asyncio.wait_for(caller._call_with_retry_async(params, sync_call_fn=fail), timeout=1)
+        assert result is None
+        assert len(attempts) == 1
+
     @pytest.mark.anyio
     async def test_force_stop_returns_none(self, openai_config):
         caller = LLMCaller(Mock(), openai_config)
@@ -417,6 +454,7 @@ class TestCallWithRetryAsync:
             Mock(),
             openai_config,
             retry_attempts=4,
+            initial_backoff_seconds=1,
             retry_backoff_max_seconds=3,
             on_retry=on_retry,
         )

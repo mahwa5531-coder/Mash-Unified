@@ -321,6 +321,10 @@ class Middleware:
 
     source_id: str | None = None
 
+    def fork_for_run(self) -> Middleware:
+        """Return a per-run instance when this middleware owns mutable run state."""
+        return self
+
     def before_agent(self, hook_input: BeforeAgentHookInput) -> HookResult:
         return HookResult.no_changes()
 

@@ -89,6 +89,7 @@ class AgentConfigBase[TTool, TSkill, TSubAgent, THook](BaseModel):
     token_counter: HookDefinition | None = None
     global_storage: dict[str, Any] = Field(default_factory=dict)
     max_context_tokens: int = Field(default=1048576, ge=1)
+    min_response_tokens: int = Field(default=512, ge=0)
     max_running_subagents: int = Field(default=5, ge=0)
     max_iterations: int | None = Field(default=None)
     tool_call_mode: str = "structured"

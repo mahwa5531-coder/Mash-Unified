@@ -13,12 +13,17 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: desktop-release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  ci-checks:
+    name: Required CI checks
+    uses: ./.github/workflows/ci.yml
+
   build-and-release-windows:
     name: Build & Package Windows Executable (.exe)
+    needs: ci-checks
     runs-on: windows-2022
     permissions:
       contents: write
@@ -31,7 +36,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: 22
           package-manager-cache: false
 
       - name: Setup Python

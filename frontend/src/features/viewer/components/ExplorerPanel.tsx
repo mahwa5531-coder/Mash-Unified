@@ -75,7 +75,7 @@ export function ExplorerPanel({
     Object.keys(expandedDirs)
       .filter((dir) => expandedDirs[dir])
       .forEach((dir) => void loadDir(dir));
-  }, [artifactsData]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [artifactsData]);
 
   const handleToggleDir = (relPath: string) => {
     const nextOpen = !expandedDirs[relPath];

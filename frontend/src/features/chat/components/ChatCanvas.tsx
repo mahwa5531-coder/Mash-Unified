@@ -131,7 +131,6 @@ export default function ChatCanvas({
   onSessionCreated,
   onSelectProject,
   onOpenFile,
-  onOpenSettings,
   authUser,
 }: ChatCanvasProps) {
   const chatScrollContainerRef = useRef<HTMLDivElement>(null);
@@ -334,9 +333,9 @@ export default function ChatCanvas({
   }, [showQuotaBanner, authUser?.plan, authUser?.quota, lastAiMsg?.error, isStreaming, turns.length]);
 
   const handleContinue = useCallback(() => {
-    send(
-      "Continue from where you were interrupted. Please pick up right where the previous step stopped without re-doing completed work."
-    );
+    // Continue is a user-approved new run over the session's saved context.
+    // Reattachment to a still-live run is handled by the automatic retry path.
+    send('', false, false, undefined, true, false);
     scrollDomToBottom();
   }, [send, scrollDomToBottom]);
 

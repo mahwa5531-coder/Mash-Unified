@@ -3,7 +3,7 @@
 import type { Message } from '@/types/chat';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { markSessionViewed } from '@/services/sessions';
-import { streamQuery } from '@/services/stream';
+import { streamQuery, type StreamProgress } from '@/services/stream';
 export { formatErrorMessage } from '@/services/stream';
 import { generateCleanSessionTitle } from '@/utils/sessionTitle';
 import { findTargetAssistantIdx, sessionStore, notifyStoreListeners, persistSessionQueue } from '../state/sessionStore';
@@ -34,7 +34,7 @@ export function prepareResumeMessages(messages: Message[], activeTurnId?: string
   const fallbackTurnId = activeTurnId || `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   if (targetIdx >= 0) {
     const next = [...messages];
-    next[targetIdx] = { ...next[targetIdx], status: 'running', retryAttempt: undefined };
+    next[targetIdx] = { ...next[targetIdx], status: 'running', error: undefined, errorId: undefined, retryAttempt: undefined };
     return { updatedMessages: next, targetTurnId: next[targetIdx].turnId || fallbackTurnId };
   }
   return { updatedMessages: messages, targetTurnId: fallbackTurnId };
@@ -221,7 +221,10 @@ export async function runChatStream(
   activeSid: string, userText: string,
   options: {
     turnId?: string;
-    isResume: boolean; signal?: AbortSignal; context: Record<string, any>; scheduleFlush: () => void; flushBuffer: () => void;
+    isResume: boolean; isReattach?: boolean; clientRequestId?: string; afterEventSeq?: number;
+    streamProgress?: StreamProgress;
+    signal?: AbortSignal; context: Record<string, any>; scheduleFlush: () => void; flushBuffer: () => void;
+    onStreamSequence?: (seq: number) => void;
     onUpdateMessages: (msgs: Message[]) => void; onStreamEnd: () => void; scrollToBottom: () => void;
     onAutoDispatchQueue: (msg: string) => void; onSyncSteeringQueue?: (queue: string[]) => void;
     onRestorePrompt?: (prompt: string) => void; isSessionViewed?: () => boolean;
@@ -232,7 +235,7 @@ export async function runChatStream(
 
   try {
     await streamQuery(
-      activeSid, options.isResume ? '' : userText,
+      activeSid, options.isResume || options.isReattach ? '' : userText,
       createStreamCallbacks(activeSid, {
         turnId: options.turnId,
         scheduleFlush: options.scheduleFlush, flushBuffer: options.flushBuffer, onUpdateMessages: options.onUpdateMessages,
@@ -252,7 +255,15 @@ export async function runChatStream(
         },
         onToolCallRender: options.scrollToBottom,
       }),
-      options.context, options.signal
+      {
+        ...options.context,
+        client_request_id: options.clientRequestId,
+        after_event_seq: options.afterEventSeq || 0,
+        reattach: !!options.isReattach,
+      },
+      options.signal,
+      options.onStreamSequence,
+      options.streamProgress,
     );
   } catch (err: any) {
     console.warn('Stream exception:', err);

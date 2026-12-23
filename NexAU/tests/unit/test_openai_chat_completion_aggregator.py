@@ -36,6 +36,28 @@ from nexau.archs.llm.llm_aggregators.openai_chat_completion.openai_chat_completi
 _FinishReasonLiteral = Literal["stop", "length", "tool_calls", "content_filter", "function_call"]
 
 
+def test_stream_completion_tracks_each_choice_and_resets():
+    aggregator = OpenAIChatCompletionAggregator(on_event=Mock(), run_id="test-run")
+
+    def chunk(index, finish_reason=None):
+        return ChatCompletionChunk(
+            id="chatcmpl-test", created=1, model="local", object="chat.completion.chunk",
+            choices=[ChatCompletionChunkChoice(
+                index=index, delta=ChoiceDelta(content="text"), finish_reason=finish_reason,
+            )],
+        )
+
+    assert not aggregator.is_complete
+    aggregator.aggregate(chunk(0))
+    aggregator.aggregate(chunk(1))
+    aggregator.aggregate(chunk(0, "stop"))
+    assert not aggregator.is_complete
+    aggregator.aggregate(chunk(1, "length"))
+    assert aggregator.is_complete
+    aggregator.clear()
+    assert not aggregator.is_complete
+
+
 class TestOpenAIChatCompletionAggregator:
     """Test cases for OpenAI chat completion aggregator."""
 

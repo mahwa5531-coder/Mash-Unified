@@ -286,6 +286,12 @@ class ToolUseBlock(ContentBlock):
 ToolResultContentBlock = Annotated[TextBlock | ImageBlock, Field(discriminator="type")]
 
 
+MISSING_TOOL_RESULT_CONTENT = (
+    "The prior process stopped before this tool result was recorded. "
+    "The tool may have completed. Verify the current state before repeating it."
+)
+
+
 class ToolResultBlock(ContentBlock):
     type: Literal["tool_result"] = "tool_result"
     tool_use_id: str
@@ -293,6 +299,9 @@ class ToolResultBlock(ContentBlock):
     # We now also support mixed multimodal content (text + images).
     content: str | list[ToolResultContentBlock]
     is_error: bool = False
+    # True when the runtime synthesized this result because execution may have
+    # crossed an external side-effect boundary before its result was persisted.
+    outcome_unknown: bool = Field(default=False, exclude=True)
     # RFC-0024: post-``ToolExecutor.finalize_tool_execution`` raw output kept
     # alongside the formatted ``content`` so downstream UI consumers can
     # render typed fields (returnDisplay, duration_ms, exit_code, custom
@@ -469,3 +478,47 @@ class Message(BaseModel):
             return self[key]
         except KeyError:
             return default
+
+
+def ensure_tool_use_results(messages: list[Message]) -> list[Message]:
+    """Add one unknown-outcome result for each tool call missing a result.
+
+    The helper is shared by persisted-history reads and the provider boundary.
+    Results are placed directly after the assistant message containing their
+    tool calls, in call order, so provider serializers receive a valid sequence.
+    """
+    if not messages:
+        return messages
+
+    result_ids = {
+        block.tool_use_id
+        for message in messages
+        for block in message.content
+        if isinstance(block, ToolResultBlock)
+    }
+    orphan_ids_by_message: dict[int, list[str]] = {}
+    for index, message in enumerate(messages):
+        if message.role != Role.ASSISTANT:
+            continue
+        for block in message.content:
+            if isinstance(block, ToolUseBlock) and block.id not in result_ids:
+                orphan_ids_by_message.setdefault(index, []).append(block.id)
+
+    if not orphan_ids_by_message:
+        return messages
+
+    paired: list[Message] = []
+    for index, message in enumerate(messages):
+        paired.append(message)
+        for tool_use_id in orphan_ids_by_message.get(index, []):
+            paired.append(Message(
+                id=f"synth-tool-result-{tool_use_id}",
+                role=Role.TOOL,
+                content=[ToolResultBlock(
+                    tool_use_id=tool_use_id,
+                    content=MISSING_TOOL_RESULT_CONTENT,
+                    is_error=True,
+                    outcome_unknown=True,
+                )],
+            ))
+    return paired

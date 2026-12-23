@@ -255,6 +255,7 @@ class Executor:
         session_manager: "SessionManager | None" = None,
         user_id: str | None = None,
         session_id: str | None = None,
+        min_response_tokens: int = 512,
     ):
         """Initialize executor.
 
@@ -268,6 +269,7 @@ class Executor:
             llm_config: LLM configuration
             max_iterations: Maximum iterations per execution
             max_context_tokens: Maximum context token limit
+            min_response_tokens: Minimum output budget required before a model call
             max_running_subagents: Maximum concurrent sub-agents
             retry_attempts: int of API retry attempts
             token_counter: Optional token counter instance
@@ -345,6 +347,9 @@ class Executor:
         self.llm_config = llm_config
         self.max_iterations = max_iterations
         self.max_context_tokens = max_context_tokens
+        if min_response_tokens < 0:
+            raise ValueError("min_response_tokens must be non-negative")
+        self.min_response_tokens = min_response_tokens
         self.global_storage = global_storage
 
         # Token counting
@@ -662,6 +667,20 @@ class Executor:
             f"📝 Message enqueued during execution: {message.get('role', 'unknown')} - {message.get('content', '')[:50]}...",
         )
 
+    def _calculate_output_budget(self, current_prompt_tokens: int) -> tuple[int | None, int]:
+        """Return a safe model output budget and estimated remaining context.
+
+        The configured minimum is capped by the model's requested output cap.
+        Returning ``None`` means the prompt fits in the context window, but
+        leaves too little room for the minimum useful response budget.
+        """
+        available_tokens = self.max_context_tokens - current_prompt_tokens
+        desired_max_tokens = self.llm_config.max_tokens or 65536
+        minimum_required = min(self.min_response_tokens, desired_max_tokens)
+        if available_tokens <= 0 or available_tokens < minimum_required:
+            return None, available_tokens
+        return min(desired_max_tokens, available_tokens), available_tokens
+
     def signal_steering_interrupt(self) -> None:
         """Signal cooperative cancellation to in-flight tool execution for steering."""
         if hasattr(self, "_steering_interrupt_event"):
@@ -867,11 +886,30 @@ class Executor:
                         before_model_hook_input.history_event,
                     )
 
-                # Count current prompt tokens (including tool definitions if present)
+                # Build the exact prompt shape before budgeting. Final-iteration
+                # notices and disabled tool definitions are part of that request.
+                request_messages = list(messages)
+                request_tools_payload = tools_payload
+                if self.max_iterations is not None and iteration == self.max_iterations - 2:
+                    request_messages.append(
+                        Message.user(
+                            "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
+                            "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
+                        )
+                    )
+                if self.max_iterations is not None and iteration == self.max_iterations - 1:
+                    request_tools_payload = None
+                    request_messages.append(
+                        Message.user(
+                            "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
+                            "collected so far and output your final conclusive audit report now.]"
+                        )
+                    )
 
+                # Count current prompt tokens (including tool definitions if present)
                 current_prompt_tokens = self.token_counter.count_tokens(
-                    messages,
-                    tools=tools_payload,
+                    request_messages,
+                    tools=request_tools_payload,
                 )
 
                 force_stop_reason = AgentStopReason.SUCCESS
@@ -883,47 +921,26 @@ class Executor:
                     )
 
                 # Calculate max_tokens dynamically based on available budget
-                available_tokens = self.max_context_tokens - current_prompt_tokens
-
-                # Get desired max_tokens from LLM config or use reasonable default
-                desired_max_tokens = self.llm_config.max_tokens or 65536
-                if available_tokens <= 0:
+                calculated_max_tokens, available_tokens = self._calculate_output_budget(current_prompt_tokens)
+                if calculated_max_tokens is None:
                     logger.error(
-                        "Context budget exhausted (prompt=%d >= max_context=%d); stopping before invalid API call.",
+                        "Context budget cannot provide the minimum response budget "
+                        "(prompt=%d, available=%d, required=%d, max_context=%d); stopping before model call.",
                         current_prompt_tokens,
+                        available_tokens,
+                        min(self.min_response_tokens, self.llm_config.max_tokens or 65536),
                         self.max_context_tokens,
                     )
                     force_stop_reason = AgentStopReason.CONTEXT_TOKEN_LIMIT
                     break
-                calculated_max_tokens = min(desired_max_tokens, available_tokens)
 
-                # Ensure we have at least some tokens for response
-                if available_tokens < 50:
-                    logger.warning(
-                        "⚠️ Available response budget is %d (<50). Continuing model call.",
-                        available_tokens,
-                    )
-
-                if self.max_iterations is not None and iteration == self.max_iterations - 2:
-                    messages.append(
-                        Message.user(
-                            "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
-                            "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
-                        )
-                    )
-
+                messages = request_messages
+                tools_payload = request_tools_payload
                 if self.max_iterations is not None and iteration == self.max_iterations - 1:
                     logger.info(
                         "🏁 Final synthesis iteration reached. Forcing text synthesis without tools.",
                     )
-                    tools_payload = None
                     force_stop_reason = AgentStopReason.SUCCESS
-                    messages.append(
-                        Message.user(
-                            "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
-                            "collected so far and output your final conclusive audit report now.]"
-                        )
-                    )
 
                 logger.info(
                     f"🔢 Token usage: prompt={current_prompt_tokens}, max_tokens={calculated_max_tokens}, available={available_tokens}",
@@ -988,6 +1005,7 @@ class Executor:
                     parsed_response=parsed_response,
                     messages=messages,
                     model_response=model_response,
+                    tools=tools_payload,
                 )
 
                 (
@@ -1510,10 +1528,30 @@ class Executor:
                     before_model_hook_input.force_stop_reason,
                 )
 
+        # Build the exact prompt shape before budgeting, including the operational
+        # notices and final-iteration tool removal.
+        request_messages = list(state.messages)
+        request_tools_payload = tools_payload
+        if self.max_iterations is not None and state.iteration == self.max_iterations - 2:
+            request_messages.append(
+                Message.user(
+                    "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
+                    "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
+                )
+            )
+        if self.max_iterations is not None and state.iteration == self.max_iterations - 1:
+            request_tools_payload = None
+            request_messages.append(
+                Message.user(
+                    "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
+                    "collected so far and output your final conclusive audit report now.]"
+                )
+            )
+
         # 5. & token
         current_prompt_tokens = self.token_counter.count_tokens(
-            state.messages,
-            tools=tools_payload,
+            request_messages,
+            tools=request_tools_payload,
         )
 
         state.force_stop_reason = AgentStopReason.SUCCESS
@@ -1524,36 +1562,24 @@ class Executor:
                 self.max_context_tokens,
             )
 
-        available_tokens = self.max_context_tokens - current_prompt_tokens
-        desired_max_tokens = self.llm_config.max_tokens or 65536
-        if available_tokens <= 0:
+        calculated_max_tokens, available_tokens = self._calculate_output_budget(current_prompt_tokens)
+        if calculated_max_tokens is None:
             logger.error(
-                "Context budget exhausted (prompt=%d >= max_context=%d); stopping before invalid API call.",
+                "Context budget cannot provide the minimum response budget "
+                "(prompt=%d, available=%d, required=%d, max_context=%d); stopping before model call.",
                 current_prompt_tokens,
+                available_tokens,
+                min(self.min_response_tokens, self.llm_config.max_tokens or 65536),
                 self.max_context_tokens,
             )
             state.force_stop_reason = AgentStopReason.CONTEXT_TOKEN_LIMIT
             return _IterationOutcome.BREAK
-        calculated_max_tokens = min(desired_max_tokens, available_tokens)
 
-        if self.max_iterations is not None and state.iteration == self.max_iterations - 2:
-            state.messages.append(
-                Message.user(
-                    "[SYSTEM NOTICE: You have 2 operational turns remaining in your turn budget. "
-                    "Complete any final data checks now. Your next turn will be your final synthesis turn.]"
-                )
-            )
-
+        state.messages = request_messages
+        tools_payload = request_tools_payload
         if self.max_iterations is not None and state.iteration == self.max_iterations - 1:
             logger.info("🏁 Final synthesis iteration reached. Forcing text synthesis without tools.")
-            tools_payload = None
             state.force_stop_reason = AgentStopReason.SUCCESS
-            state.messages.append(
-                Message.user(
-                    "[SYSTEM NOTICE: This is your final operational turn. Synthesize all findings and calculations "
-                    "collected so far and output your final conclusive audit report now.]"
-                )
-            )
 
         # 6. LLM - await, to_thread
         model_response = await self.llm_caller.call_llm_async(
@@ -1601,6 +1627,7 @@ class Executor:
             parsed_response=parsed_response,
             messages=state.messages,
             model_response=model_response,
+            tools=tools_payload,
         )
 
         (

@@ -9,7 +9,7 @@ export interface ToolCall {
   name: string;
   args?: Record<string, any>;
   output?: string;
-  status?: 'running' | 'completed' | 'failed' | 'cancelled' | 'pending_approval' | 'denied';
+  status?: 'running' | 'completed' | 'failed' | 'unknown' | 'cancelled' | 'pending_approval' | 'denied';
   durationSeconds?: number;
   toolSummary?: string;
   toolAction?: string;
@@ -39,7 +39,7 @@ export interface Step {
   tasks?: SubTask[];
 }
 
-export type TurnStatus = 'running' | 'completed' | 'error' | 'aborted';
+export type TurnStatus = 'running' | 'completed' | 'error' | 'aborted' | 'interrupted';
 
 /** UI-side execution step (streaming timeline entries inside a message). */
 export interface ExecutionStep {
@@ -51,7 +51,7 @@ export interface ExecutionStep {
   name?: string;
   args?: Record<string, any>;
   output?: string;
-  status?: 'running' | 'completed' | 'failed' | 'cancelled' | 'pending_approval' | 'denied';
+  status?: 'running' | 'completed' | 'failed' | 'unknown' | 'cancelled' | 'pending_approval' | 'denied';
   action_type?: string;
   tool_call_id?: string;
   durationMs?: number;

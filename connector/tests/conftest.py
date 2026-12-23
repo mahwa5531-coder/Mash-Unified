@@ -50,6 +50,7 @@ def mock_llm_offline_environment():
             if body.get("stream"):
                 sse = (
                     'data: {"id":"chatcmpl-mock","choices":[{"index":0,"delta":{"role":"assistant","content":"Offline mock response."}}]}\n\n'
+                    'data: {"id":"chatcmpl-mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
                     'data: [DONE]\n\n'
                 )
                 return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})

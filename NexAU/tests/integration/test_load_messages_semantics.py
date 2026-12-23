@@ -882,6 +882,7 @@ def test_load_synthesizes_tool_result_for_orphan_tool_use():
                 content=[
                     TextBlock(text="I'll do X."),
                     ToolUseBlock(id="tool_call_1", name="do_x", input={"arg": 1}),
+                    ToolUseBlock(id="tool_call_2", name="do_y", input={"arg": 2}),
                 ],
             )
             # NOTE: NO matching tool_result message follows — orphan
@@ -894,17 +895,19 @@ def test_load_synthesizes_tool_result_for_orphan_tool_use():
                 )
             )
             loaded = await svc.load_messages(key=AgentRunActionKey(**_KW))
-            # Assistant with orphan kept + synthetic tool_result inserted right after
-            assert len(loaded) == 3
+            # Assistant with each orphan paired in the original tool-call order.
+            assert len(loaded) == 4
             assert loaded[0].role == Role.USER
             assert loaded[1].role == Role.ASSISTANT
             assert loaded[2].role == Role.TOOL
-            # Synthetic block is a ToolResultBlock with is_error=True and matching id
-            tr_blocks = [b for b in loaded[2].content if isinstance(b, ToolResultBlock)]
-            assert len(tr_blocks) == 1
-            assert tr_blocks[0].tool_use_id == "tool_call_1"
-            assert tr_blocks[0].is_error is True
-            assert "did not complete" in (tr_blocks[0].content if isinstance(tr_blocks[0].content, str) else "")
+            assert loaded[3].role == Role.TOOL
+            tr_blocks = [
+                next(b for b in message.content if isinstance(b, ToolResultBlock))
+                for message in loaded[2:]
+            ]
+            assert [block.tool_use_id for block in tr_blocks] == ["tool_call_1", "tool_call_2"]
+            assert all(block.is_error and block.outcome_unknown for block in tr_blocks)
+            assert all("may have completed" in str(block.content) for block in tr_blocks)
 
     asyncio.run(run())
 

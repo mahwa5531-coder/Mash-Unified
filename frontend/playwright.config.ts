@@ -8,9 +8,10 @@ export default defineConfig({
     timeout: 5000,
   },
   fullyParallel: false,
+  forbidOnly: true,
   retries: 0,
   workers: 1,
-  reporter: 'list',
+  reporter: [['list'], [path.resolve(__dirname, 'tests/e2e/required-reporter.cjs')]],
   use: {
     baseURL: 'http://127.0.0.1:3000',
     trace: 'off',

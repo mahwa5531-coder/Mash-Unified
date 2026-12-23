@@ -15,7 +15,7 @@ const testSuites = [
   { name: 'Tool Actions & Timeline', cmd: 'npx', args: ['tsx', 'tests/test_tool_actions_and_timeline.ts'] },
   { name: 'Sequential Thought Grouping & Streaming Fold', cmd: 'npx', args: ['tsx', 'tests/test_sequential_thought_grouping.ts'] },
   { name: 'Deletion Error Handling', cmd: 'npx', args: ['tsx', 'tests/test_deletion_error_handling.ts'] },
-  { name: 'Execution Status Disclosure', cmd: 'node', args: ['tests/test_execution_status_disclosure.mjs'] },
+  { name: 'Execution Status Disclosure', cmd: 'npx', args: ['tsx', '--tsconfig', 'tsconfig.json', 'tests/test_execution_status_disclosure.ts'] },
   { name: 'Stream Idempotency & CRLF', cmd: 'npx', args: ['tsx', 'tests/test_stream_idempotency_and_crlf.ts'] },
   { name: 'Viewport Windowing & DOM Culling', cmd: 'npx', args: ['tsx', 'tests/test_viewport_windowing_and_dom_culling.ts'] },
   { name: 'Reverse Scroll & Island Deferral', cmd: 'npx', args: ['tsx', 'tests/test_reverse_scroll_and_island_deferral.ts'] },
@@ -66,10 +66,11 @@ for (let i = 0; i < testSuites.length; i++) {
     console.log(`FAIL (${duration}ms)`);
     if (result.stderr) console.error(result.stderr);
     if (result.stdout) console.log(result.stdout);
-    process.exit(1);
+    if (result.error) console.error(result.error);
   }
 }
 
 console.log(`\n===============================================================`);
-console.log(`  All ${passedCount} Frontend Test Suites Passed Successfully!`);
+console.log(`  Frontend suites completed with ${passedCount} passed and ${failedCount} failed.`);
 console.log(`===============================================================\n`);
+if (failedCount) process.exitCode = 1;

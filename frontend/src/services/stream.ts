@@ -10,7 +10,7 @@ export interface StreamEventHandlers {
   onThinkingEnd?: () => void;
   onToolCall?: (tool: ToolCall) => void;
   onError?: (error: string, errorId?: string) => void;
-  onRetryAttempt?: (attempt: number) => void;
+  onRetryAttempt?: (attempt: number, source?: 'provider' | 'connection') => void;
   onCompaction?: (data: { type: string; trigger_reason?: string; summary?: string }) => void;
 }
 
@@ -82,14 +82,53 @@ export function parseSseChunkBuffer(
   return { processedEvents, ignoredComments };
 }
 
-export const MAX_STREAM_RETRY_ATTEMPTS = 3;
+export const MAX_STREAM_RETRY_ATTEMPTS = 6;
+
+export type StreamProgress = {
+  toolArgBuffers: Record<string, string>;
+  toolCallNames: Record<string, string>;
+  completedToolIds: Set<string>;
+  currentRunId: string;
+};
+
+export function createStreamProgress(runId = ''): StreamProgress {
+  return { toolArgBuffers: {}, toolCallNames: {}, completedToolIds: new Set<string>(), currentRunId: runId };
+}
+
+function waitForOnline(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted || typeof window === 'undefined' || typeof navigator === 'undefined' || navigator.onLine) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      window.removeEventListener('online', finish);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    window.addEventListener('online', finish, { once: true });
+    signal?.addEventListener('abort', finish, { once: true });
+  });
+}
+
+function waitForRetry(delay: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal?.addEventListener('abort', finish, { once: true });
+  });
+}
 
 export async function streamQuery(
   sessionId: string,
   userMessage: string,
   handlers: ((token: string) => void) | StreamEventHandlers,
   context?: Record<string, any>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onStreamSequence?: (seq: number) => void,
+  progress?: StreamProgress,
 ): Promise<void> {
   const onToken = typeof handlers === 'function' ? handlers : handlers.onToken;
   const onThought = typeof handlers === 'object' ? handlers.onThought : undefined;
@@ -100,12 +139,11 @@ export async function streamQuery(
   const onCompaction = typeof handlers === 'object' ? handlers.onCompaction : undefined;
 
   // Track raw argument buffers per tool_call_id
-  const toolArgBuffers: Record<string, string> = {};
-  const toolCallNames: Record<string, string> = {};
-  const completedToolIds = new Set<string>();
-  let currentRunId = "";
+  const streamProgress = progress || createStreamProgress(String(context?.client_request_id || ""));
+  const { toolArgBuffers, toolCallNames, completedToolIds } = streamProgress;
+  let currentRunId = streamProgress.currentRunId;
 
-  const finalizeRunningTools = (status: "completed" | "cancelled" = "completed") => {
+  const finalizeRunningTools = (status: "completed" | "cancelled" | "unknown" = "completed") => {
     if (!onToolCall) return;
     for (const callId of Object.keys(toolCallNames)) {
       if (!completedToolIds.has(callId)) {
@@ -116,9 +154,18 @@ export async function streamQuery(
           id: callId,
           name: toolCallNames[callId],
           args: finalArgs,
-          output: status === "cancelled" ? "Execution interrupted." : "Done.",
+          output:
+            status === "cancelled"
+              ? "Execution interrupted."
+              : status === "unknown"
+              ? "The prior process stopped before this tool result was recorded. The tool may have completed. Verify the current state before repeating it."
+              : "Done.",
           status: status,
-          ...(toolSummary ? { toolSummary } : {}),
+          ...(status === "unknown"
+            ? { toolSummary: "Outcome unknown. Verify current state before retrying." }
+            : toolSummary
+            ? { toolSummary }
+            : {}),
           ...(toolAction ? { toolAction } : {}),
         });
         completedToolIds.add(callId);
@@ -131,81 +178,35 @@ export async function streamQuery(
     (typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
       : `req_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`);
+  let lastEventSeq = Number(context?.after_event_seq || 0);
+  const reattachAttempt = Number(context?._stream_reattach_attempt || 0);
+  const appContext = { ...(context || {}) };
+  delete appContext.client_request_id;
+  delete appContext.after_event_seq;
+  delete appContext._stream_reattach_attempt;
+  delete appContext.reattach;
+  const requestBody = () => JSON.stringify({
+    session_id: sessionId,
+    messages: userMessage,
+    context: appContext,
+    client_request_id: clientRequestId,
+    after_event_seq: lastEventSeq,
+    reattach: Boolean(context?.reattach),
+  });
 
+  let responseReceived = false;
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
 
-    let response: Response | null = null;
-    let initialError: any = null;
-
-    try {
-      if (signal?.aborted) return;
-      response = await fetch(`${BASE_URL}/stream`, {
-        method: "POST",
-        headers,
-        signal,
-        body: JSON.stringify({
-          session_id: sessionId,
-          messages: userMessage,
-          context: context || {},
-          client_request_id: clientRequestId,
-        }),
-      });
-    } catch (err: any) {
-      if (signal?.aborted) return;
-      initialError = err;
-    }
-
-    if (initialError || (response && response.status >= 500)) {
-      const isBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      let succeeded = false;
-
-      if (!isBrowserOffline) {
-        for (let attempt = 1; attempt <= MAX_STREAM_RETRY_ATTEMPTS; attempt++) {
-          if (signal?.aborted) return;
-          onRetryAttempt?.(attempt);
-          // Exponential backoff starting at 2s: 2s, 4s, 8s (14s total)
-          const backoff = 2000 * Math.pow(2, attempt - 1);
-          await new Promise((r) => setTimeout(r, backoff));
-          if (signal?.aborted) return;
-
-          try {
-            response = await fetch(`${BASE_URL}/stream`, {
-              method: "POST",
-              headers,
-              signal,
-              body: JSON.stringify({
-                session_id: sessionId,
-                messages: userMessage,
-                context: context || {},
-                client_request_id: clientRequestId,
-              }),
-            });
-            if (response.ok) {
-              succeeded = true;
-              onRetryAttempt?.(0);
-              break;
-            }
-            if (response.status < 500) {
-              onRetryAttempt?.(0);
-              break;
-            }
-          } catch (retryErr: any) {
-            if (signal?.aborted) return;
-            initialError = retryErr;
-          }
-        }
-      }
-
-      if (!succeeded) {
-        onRetryAttempt?.(0);
-        if (initialError && (!response || !response.ok)) {
-          throw initialError;
-        }
-      }
-    }
-
-    if (!response) return;
+    if (signal?.aborted) return;
+    const response = await fetch(`${BASE_URL}/stream`, {
+      method: "POST",
+      headers,
+      signal,
+      body: requestBody(),
+    });
+    responseReceived = response.ok;
+    if (response.ok && reattachAttempt > 0) onRetryAttempt?.(0, 'connection');
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -224,16 +225,24 @@ export async function streamQuery(
       throw err;
     }
 
-    if (!response.body) return;
+    if (!response.body) throw new TypeError("Stream response has no body");
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
+    let terminalReceived = false;
     let emittedAnyText = false;
     let sawToolCallSinceText = false;
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch (err) {
+          if (terminalReceived) break;
+          throw err;
+        }
+        const { done, value } = chunk;
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
@@ -250,22 +259,35 @@ export async function streamQuery(
 
           // Terminal SSE protocol sentinel frame ([DONE] or [END])
           if (jsonStr === "[DONE]" || jsonStr === "[END]") {
+            terminalReceived = true;
             break;
           }
 
+          let event: any;
+          try {
+            event = JSON.parse(jsonStr);
+          } catch {
+            // Ignore malformed JSON frames without hiding event handler failures.
+            continue;
+          }
+          if (!event || typeof event !== "object") continue;
         try {
-          const event = JSON.parse(jsonStr);
           const eventType = String(event.type || "").toUpperCase();
           const data = event.data && typeof event.data === "object" ? event.data : {};
+          const eventSeq = Number(event.stream_seq ?? data.stream_seq);
           if (event.run_id || data.run_id) {
             currentRunId = String(event.run_id || data.run_id);
+            streamProgress.currentRunId = currentRunId;
           }
+          if (
+            eventType === "RUN_FINISHED" || eventType === "RUN_ERROR" || eventType === "TRANSPORT_ERROR" ||
+            (eventType === "STATUS" && (event.status ?? data.status) === "waiting_for_remaining_approvals")
+          ) terminalReceived = true;
 
           // 1. Text token delta (the main assistant output)
           if (eventType === "TEXT_MESSAGE_CONTENT" || eventType === "TEXT_MESSAGE_CHUNK") {
             const rawToken = event.delta ?? data.delta ?? event.content ?? data.content ?? "";
-            if (typeof rawToken === "string" && rawToken) {
-              if (/^\[(DONE|END|done|end|empty)\]$/i.test(rawToken.trim())) continue;
+            if (typeof rawToken === "string" && rawToken && !/^\[(DONE|END|done|end|empty)\]$/i.test(rawToken.trim())) {
               const tokenText = rawToken.replace(/(\s*\[(DONE|END|done|end)\]\s*)+$/gi, '');
               if (tokenText) {
                 const prefix = emittedAnyText && sawToolCallSinceText && !tokenText.startsWith('\n') ? '\n\n' : '';
@@ -283,8 +305,7 @@ export async function streamQuery(
             eventType === "REASONING_MESSAGE_CHUNK"
           ) {
             const rawThought = event.delta ?? data.delta ?? event.content ?? data.content ?? "";
-            if (typeof rawThought === "string" && rawThought) {
-              if (/^\[(DONE|END|done|end|empty)\]$/i.test(rawThought.trim())) continue;
+            if (typeof rawThought === "string" && rawThought && !/^\[(DONE|END|done|end|empty)\]$/i.test(rawThought.trim())) {
               const thoughtText = rawThought.replace(/(\s*\[(DONE|END|done|end)\]\s*)+$/gi, '');
               if (thoughtText && onThought) onThought(thoughtText);
             }
@@ -448,7 +469,7 @@ export async function streamQuery(
 
           // 8. Errors — clean normalization avoiding raw JSON envelope dumps in chat
           else if (eventType === "RUN_ERROR" || eventType === "TRANSPORT_ERROR") {
-            finalizeRunningTools("cancelled");
+            finalizeRunningTools("unknown");
             const errStr = event.message || data.message || event.error_message || data.error_message || data.error || "Unknown error";
             if (typeof window !== 'undefined' && (String(errStr).includes("401") || String(errStr).toLowerCase().includes("unauthorized"))) {
               window.dispatchEvent(new CustomEvent('mash:auth_expired'));
@@ -465,18 +486,29 @@ export async function streamQuery(
           // 9. Provider retry event — reset uncommitted partial stream buffer across retries
           else if (eventType === "RETRY") {
             const attempt = Number(event.attempt ?? data.attempt ?? 1);
+            for (const callId of Object.keys(toolCallNames)) {
+              if (!completedToolIds.has(callId)) {
+                delete toolCallNames[callId];
+                delete toolArgBuffers[callId];
+              }
+            }
             if (onRetryAttempt) {
-              onRetryAttempt(attempt);
+              onRetryAttempt(attempt, 'provider');
             }
           }
-        } catch {
-          // Malformed JSON line — skip silently
+          if (Number.isFinite(eventSeq) && eventSeq > 0) {
+            lastEventSeq = Math.max(lastEventSeq, eventSeq);
+            onStreamSequence?.(lastEventSeq);
+          }
+        } catch (err) {
+          throw new Error(`Could not apply stream event: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
     }
   }
+  if (!terminalReceived) throw new TypeError("Stream ended before the run completed");
 } finally {
-    finalizeRunningTools("cancelled");
+    if (signal?.aborted) finalizeRunningTools("cancelled");
   }
 } catch (err: any) {
     if (signal?.aborted) return; // User stopped the stream intentionally
@@ -489,16 +521,43 @@ export async function streamQuery(
       String(err?.message || "").toLowerCase().includes("failed to fetch") ||
       String(err?.message || "").toLowerCase().includes("networkerror");
 
+    const isServerError = typeof err?.status === 'number' && err.status >= 500;
+    if ((isOffline || isFetchErr || isServerError) && reattachAttempt < MAX_STREAM_RETRY_ATTEMPTS) {
+      onRetryAttempt?.(reattachAttempt + 1);
+      if (isOffline) {
+        await waitForOnline(signal);
+      } else {
+        await waitForRetry(1000 * Math.pow(2, reattachAttempt), signal);
+      }
+      if (signal?.aborted) return;
+      return streamQuery(
+        sessionId,
+        userMessage,
+        handlers,
+        {
+          ...context,
+          client_request_id: clientRequestId,
+          after_event_seq: lastEventSeq,
+          reattach: Boolean(context?.reattach || responseReceived || lastEventSeq > 0),
+          _stream_reattach_attempt: reattachAttempt + 1,
+        },
+        signal,
+        onStreamSequence,
+        streamProgress,
+      );
+    }
+
     let formatted: string;
 
     if (isOffline) {
-      formatted = "Network connection lost (WiFi disconnected). Reconnection timed out. Agent execution terminated.";
+      formatted = "Network connection lost. Try Continue after the connection returns.";
     } else if (isFetchErr) {
-      formatted = "Network connection interrupted or backend server unreachable. Could not reconnect within time. Agent execution terminated.";
+      formatted = "Network connection interrupted. Try Continue to reconnect to the run.";
     } else {
       formatted = formatErrorMessage(err?.message || String(err));
     }
 
+    finalizeRunningTools("unknown");
     if (onError) {
       onError(formatted);
     } else {

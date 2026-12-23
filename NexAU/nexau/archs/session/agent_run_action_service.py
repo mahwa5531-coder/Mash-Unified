@@ -14,18 +14,17 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from sqlalchemy.exc import IntegrityError
 
 from nexau.core.messages import (
     ImageBlock,
     Message,
-    ReasoningBlock,
     Role,
     TextBlock,
-    ToolResultBlock,
     ToolUseBlock,
+    ensure_tool_use_results,
 )
 
 from .models import AgentRunActionModel
@@ -64,78 +63,41 @@ def _is_reasoning_only_assistant(msg: Message) -> bool:
     return not has_substantive
 
 
-_ORPHAN_TOOL_RESULT_PLACEHOLDER = (
-    "Tool execution did not complete. Synthesized by NexAU at fold time to "
-    "maintain the tool_use ↔ tool_result pairing invariant required by "
-    "Anthropic / OpenAI APIs. The original tool failure is in the trace logs."
-)
+def _fold_message_actions(
+    actions: list[AgentRunActionModel],
+    *,
+    ignore_compaction_replaces: bool = False,
+) -> list[Message]:
+    """Fold an already ordered, already undo-filtered action list into messages."""
+    messages: list[Message] = []
+    message_by_id: dict[str, int] = {}
 
+    def append_messages(items: list[Message] | None) -> None:
+        for message in items or []:
+            if message.role == Role.SYSTEM:
+                continue
+            message_id = str(message.id)
+            if message_id in message_by_id:
+                messages[message_by_id[message_id]] = message
+            else:
+                message_by_id[message_id] = len(messages)
+                messages.append(message)
 
-def _ensure_tool_use_paired(messages: list[Message]) -> list[Message]:
-    """Append synthetic tool_result messages for any orphan tool_use blocks.
+    for action in actions:
+        action_type = str(getattr(action.action_type, "value", action.action_type))
+        if action_type == RunActionType.APPEND:
+            append_messages(action.append_messages)
+        elif action_type == RunActionType.REPLACE:
+            extra = action.extra if isinstance(action.extra, dict) else {}
+            reason = str(extra.get("reason") or "")
+            if ignore_compaction_replaces and reason.startswith("compact_"):
+                continue
+            messages.clear()
+            message_by_id.clear()
+            append_messages(action.replace_messages)
 
-    Anthropic API rejects messages lists that contain a ``tool_use`` block
-    without a matching ``tool_result`` (by ``tool_use_id``). NexAU sometimes
-    persists an orphan when tool execution crashes between writing the
-    assistant turn and writing the tool_result (process kill, OOM, etc.).
-    Real-data forensic scan found 17 such orphans across two production DBs.
-
-    This function is a read-side fix-up: after the canonical fold produces
-    its messages list, scan for unpaired tool_use blocks and inject synthetic
-    error tool_result messages right after the originating assistant message
-    so the result list is always provider-safe.
-
-    Returns a new list (does not mutate input).
-    """
-    # Step 1: collect all tool_use IDs and the index of their assistant message
-    tool_use_at: dict[str, int] = {}  # tool_use_id → assistant message index
-    for i, m in enumerate(messages):
-        if m.role != Role.ASSISTANT:
-            continue
-        for b in m.content:
-            if isinstance(b, ToolUseBlock):
-                tool_use_at[str(b.id)] = i
-
-    # Step 2: collect all tool_result tool_use_ids that DO have a result
-    seen_results: set[str] = set()
-    for m in messages:
-        if m.role != Role.TOOL:
-            continue
-        for b in m.content:
-            if isinstance(b, ToolResultBlock):
-                seen_results.add(str(b.tool_use_id))
-
-    # Step 3: identify orphans + their positions; insert synthetic tool_result
-    # right after the assistant message containing the unpaired tool_use.
-    orphans = [(tu_id, pos) for tu_id, pos in tool_use_at.items() if tu_id not in seen_results]
-    if not orphans:
-        return messages
-
-    # Insert in reverse-position order so earlier insertions don't shift
-    # later indices.
-    orphans.sort(key=lambda x: -x[1])
-    out = list(messages)
-    for tu_id, pos in orphans:
-        # Deterministic id: re-folding the same actions produces the same
-        # synthetic message (idempotent). Prefix is intentionally non-UUID so
-        # consumers can recognize synthetic results visually if needed.
-        synthetic = Message(
-            id=f"synth-tool-result-{tu_id}",
-            role=Role.TOOL,
-            content=[
-                ToolResultBlock(
-                    tool_use_id=tu_id,
-                    content=_ORPHAN_TOOL_RESULT_PLACEHOLDER,
-                    is_error=True,
-                )
-            ],
-        )
-        out.insert(pos + 1, synthetic)
-    logger.info(
-        "load_messages: synthesized %d tool_result message(s) for orphan tool_use IDs",
-        len(orphans),
-    )
-    return out
+    messages = [message for message in messages if not _is_reasoning_only_assistant(message)]
+    return ensure_tool_use_results(messages)
 
 
 def reduce_actions_stream(actions: list[AgentRunActionModel]) -> list[AgentRunActionModel]:
@@ -734,63 +696,89 @@ class AgentRunActionService:
             base_replace is not None,
         )
 
-        messages: list[Message] = []
-        message_by_id: dict[str, int] = {}
-
-        def apply_messages(msgs: list[Message] | None, source: str) -> None:
-            if not msgs:
-                logger.debug("🔍 [HISTORY-DEBUG] apply_messages(%s): no messages", source)
-                return
-            logger.debug(
-                "🔍 [HISTORY-DEBUG] apply_messages(%s): %d messages, roles=%s",
-                source,
-                len(msgs),
-                [m.role.value for m in msgs],
-            )
-            for msg in msgs:
-                if msg.role == Role.SYSTEM:
-                    continue
-                msg_id = str(msg.id)
-                if msg_id not in message_by_id:
-                    message_by_id[msg_id] = len(messages)
-                    messages.append(msg)
-                else:
-                    messages[message_by_id[msg_id]] = msg
-
-        if base_replace is not None:
-            apply_messages(base_replace.replace_messages, "REPLACE")
-
-        for i, action in enumerate(reversed(appends_desc)):
-            apply_messages(action.append_messages, f"APPEND[{i}] run_id={action.run_id}")
-
+        active_actions = ([base_replace] if base_replace is not None else []) + list(reversed(appends_desc))
+        messages = _fold_message_actions(active_actions)
         logger.debug(
             "🔍 [HISTORY-DEBUG] load_messages RESULT: %d messages, roles=%s",
             len(messages),
-            [m.role.value for m in messages],
+            [message.role.value for message in messages],
         )
-        for i, msg in enumerate(messages):
-            block_types = [type(b).__name__ for b in msg.content]
-            logger.debug(
-                "🔍 [HISTORY-DEBUG]   msg[%d] role=%s blocks=%s text_preview=%.100s",
-                i,
-                msg.role.value,
-                block_types,
-                msg.get_text_content()[:100] if msg.get_text_content() else "<empty>",
-            )
+        return messages
 
-        # Read-side defenses against stream-interrupted artifacts:
-        # 1. Drop reasoning-only assistant messages - heals legacy rows
-        # written before persist_append got the same filter (DeepSeek
-        # rejects them; other providers get confused).
-        # 2. Synthesize tool_result for orphan tool_use - Anthropic / OpenAI
-        # APIs reject messages lists with unpaired tool_use, would brick
-        # sessions on resume.
-        before_filter = len(messages)
-        messages = [m for m in messages if not _is_reasoning_only_assistant(m)]
-        dropped = before_filter - len(messages)
-        if dropped:
-            logger.info(
-                "load_messages: dropped %d legacy reasoning-only assistant message(s)",
-                dropped,
+    async def load_display_messages(
+        self,
+        *,
+        key: AgentRunActionKey,
+        actions: list[AgentRunActionModel] | None = None,
+    ) -> list[Message]:
+        """Rebuild the user-visible transcript without applying compaction.
+
+        Model input uses ``load_messages`` and follows REPLACE compaction
+        anchors. The UI transcript instead keeps historical APPEND messages
+        across compaction REPLACEs. User-clear REPLACEs still reset the view,
+        and UNDO actions remove the same run interval as the model-history fold.
+        """
+        if actions is None:
+            filters = [ComparisonFilter.eq("session_id", key.session_id)]
+            if key.user_id:
+                filters.append(ComparisonFilter.eq("user_id", key.user_id))
+            if key.agent_id:
+                filters.append(ComparisonFilter.eq("agent_id", key.agent_id))
+            actions = await self._engine.find_many(
+                AgentRunActionModel,
+                filters=AndFilter(filters=filters),
+                order_by=("created_at_ns", "action_id"),
             )
-        return _ensure_tool_use_paired(messages)
+        else:
+            actions = [
+                action for action in actions
+                if action.session_id == key.session_id
+                and (not key.user_id or action.user_id == key.user_id)
+                and (not key.agent_id or action.agent_id == key.agent_id)
+            ]
+
+        ordered = list(actions)
+        order_keys = [
+            (int(action.created_at_ns or 0), str(action.action_id or ""))
+            for action in ordered
+        ]
+        if any(left > right for left, right in zip(order_keys, order_keys[1:])):
+            ordered = [
+                action for _, action in sorted(zip(order_keys, ordered), key=lambda item: item[0])
+            ]
+        first_action_index_by_run: dict[str, int] = {}
+        for index, action in enumerate(ordered):
+            run_id = str(action.run_id or "")
+            if run_id:
+                first_action_index_by_run.setdefault(run_id, index)
+
+        undone_ranges: list[tuple[int, int]] = []
+        for undo_index, action in enumerate(ordered):
+            if action.action_type != RunActionType.UNDO or not action.undo_before_run_id:
+                continue
+            target_index = first_action_index_by_run.get(str(action.undo_before_run_id))
+            if target_index is not None and undo_index > target_index:
+                undone_ranges.append((target_index, undo_index))
+
+        # Merge overlapping undo windows once so projection stays linear after
+        # ordering, even for sessions with many rewinds.
+        merged_ranges: list[tuple[int, int]] = []
+        for start_index, end_index in sorted(undone_ranges):
+            if merged_ranges and start_index <= merged_ranges[-1][1]:
+                merged_ranges[-1] = (merged_ranges[-1][0], max(merged_ranges[-1][1], end_index))
+            else:
+                merged_ranges.append((start_index, end_index))
+
+        filtered_actions: list[AgentRunActionModel] = []
+        range_index = 0
+        for action_index, action in enumerate(ordered):
+            while range_index < len(merged_ranges) and action_index >= merged_ranges[range_index][1]:
+                range_index += 1
+            if range_index < len(merged_ranges):
+                start_index, end_index = merged_ranges[range_index]
+                if start_index <= action_index < end_index:
+                    continue
+            if action.action_type == RunActionType.UNDO:
+                continue
+            filtered_actions.append(action)
+        return _fold_message_actions(filtered_actions, ignore_compaction_replaces=True)

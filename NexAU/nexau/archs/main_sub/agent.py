@@ -766,6 +766,7 @@ class Agent:
             llm_config=self.config.llm_config or LLMConfig(),
             max_iterations=self.exec_config.max_iterations,
             max_context_tokens=self.exec_config.max_context_tokens,
+            min_response_tokens=self.exec_config.min_response_tokens,
             max_running_subagents=self.exec_config.max_running_subagents,
             retry_attempts=self.exec_config.retry_attempts,
             retry_backoff_max_seconds=self.exec_config.retry_backoff_max_seconds,

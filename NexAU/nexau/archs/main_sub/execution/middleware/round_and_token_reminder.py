@@ -47,9 +47,19 @@ class RoundAndTokenReminderMiddleware(Middleware):
             token_counter: Optional shared TokenCounter instance to reuse.
         """
         self.max_context_tokens = max_context_tokens
+        self._configured_max_context_tokens = max_context_tokens
+        self._session_id: str | None = None
         self.desired_max_tokens = desired_max_tokens
         self.enable_routine_reminders = enable_routine_reminders
         self.token_counter = token_counter or TokenCounter()
+
+    def fork_for_run(self) -> RoundAndTokenReminderMiddleware:
+        return type(self)(
+            max_context_tokens=self._configured_max_context_tokens,
+            desired_max_tokens=self.desired_max_tokens,
+            enable_routine_reminders=self.enable_routine_reminders,
+            token_counter=self.token_counter,
+        )
 
     def set_llm_runtime(
         self,
@@ -61,6 +71,7 @@ class RoundAndTokenReminderMiddleware(Middleware):
         max_context_tokens: int | None = None,
     ) -> None:
         """Inject agent-level runtime context window when not explicitly configured."""
+        self._session_id = session_id
         if self.max_context_tokens is None and max_context_tokens is not None:
             self.max_context_tokens = max_context_tokens
             logger.info(
@@ -74,8 +85,8 @@ class RoundAndTokenReminderMiddleware(Middleware):
         # Check for user mid-flight steering messages queued during execution
         steering_messages: list[str] = []
         try:
-            sess_id = None
-            if hook_input.agent_state:
+            sess_id = self._session_id
+            if not sess_id and hook_input.agent_state:
                 ctx = getattr(hook_input.agent_state, "context", None)
                 if ctx is not None:
                     inner_ctx = getattr(ctx, "context", None)
@@ -90,18 +101,9 @@ class RoundAndTokenReminderMiddleware(Middleware):
                 if not sess_id and hasattr(hook_input.agent_state, "global_storage"):
                     sess_id = hook_input.agent_state.global_storage.get("session_id")
 
-            from nexau.archs.session.steering import _LOCK, _STEERING_MAILBOXES, pop_steering_messages
+            from nexau.archs.session.steering import pop_steering_messages
             if sess_id:
                 steering_messages = pop_steering_messages(str(sess_id))
-
-            # Fallback: check all mailboxes if sess_id wasn't an exact key
-            if not steering_messages:
-                with _LOCK:
-                    for mbox_key, mbox_msgs in list(_STEERING_MAILBOXES.items()):
-                        if mbox_msgs and (not sess_id or sess_id in mbox_key or mbox_key in str(sess_id)):
-                            steering_messages.extend(mbox_msgs)
-                            mbox_msgs.clear()
-                            break
             if steering_messages:
                 logger.info(
                     "[RoundAndTokenReminderMiddleware] Injected %d mid-flight steering message(s) for session %s",
@@ -159,7 +161,9 @@ class RoundAndTokenReminderMiddleware(Middleware):
             return HookResult.no_changes()
 
         hints = []
-        if hook_input.max_iterations is not None and (self.enable_routine_reminders or (remaining_iterations is not None and remaining_iterations <= 1)):
+        if hook_input.max_iterations is not None and (
+            self.enable_routine_reminders or (remaining_iterations is not None and remaining_iterations <= 1)
+        ):
             hints.append(self._build_iteration_hint(
                 hook_input.current_iteration,
                 hook_input.max_iterations,
@@ -193,7 +197,7 @@ class RoundAndTokenReminderMiddleware(Middleware):
         """Count tokens for the current prompt using configured token counter."""
 
         try:
-            return self.token_counter.count_tokens(hook_input.messages)
+            return self.token_counter.count_tokens(hook_input.messages, tools=hook_input.tools)
         except Exception as exc:  # pragma: no cover - defensive logging
             logger.warning("[RoundAndTokenReminderMiddleware] Token counting failed: %s", exc)
             return 0

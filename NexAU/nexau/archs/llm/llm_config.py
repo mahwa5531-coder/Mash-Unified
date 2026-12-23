@@ -209,7 +209,7 @@ class LLMConfig:
             kwargs["api_key"] = self.api_key
         if self.base_url:
             kwargs["base_url"] = self.base_url
-        if self.max_retries:
+        if self.max_retries is not None:
             kwargs["max_retries"] = self.max_retries
 
         # httpx.Timeout: read stream_idle_timeout, connect connect_timeout

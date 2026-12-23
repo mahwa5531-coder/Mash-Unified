@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint src",
     "test:chat": "npx tsx --tsconfig tsconfig.json tests/test_chat_scenarios.mjs",
+    "test:stream-recovery": "npx tsx --tsconfig tsconfig.json tests/test_stream_recovery.ts",
     "test:lessons": "npx tsx --tsconfig tsconfig.json tests/test_three_lessons_and_steering.mjs",
     "test:sidebar": "node tests/test_right_sidebar_logic.cjs",
     "test:fuzz": "npx tsx --tsconfig tsconfig.json tests/fuzz_session_store.ts",
@@ -63,6 +64,7 @@
     "eslint-config-next": "16.2.12",
     "fast-check": "^4.10.0",
     "tailwindcss": "^4",
+    "tsx": "4.23.16",
     "typescript": "^5"
   }
 }

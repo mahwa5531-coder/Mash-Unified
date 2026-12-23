@@ -14,7 +14,7 @@ import sys
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -69,59 +69,46 @@ def anyio_backend():
 # ==============================================================================
 @pytest.mark.anyio
 async def test_client_disconnect_mid_stream_cancellation():
-    """Verify that client disconnect during SSE streaming terminates the running agent immediately."""
-    async with _managed_lifespan(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver", timeout=15.0) as client:
-            test_id = uuid.uuid4().hex[:8]
-            sid = f"sess_disconnect_{test_id}"
-            user_id = f"user_{test_id}"
+    """A client disconnect detaches the SSE subscriber without stopping the run."""
+    from fastapi import Request
+    from starlette.responses import StreamingResponse
 
-            # Pre-create session
-            create_res = await client.post("/api/sessions", json={
-                "session_id": sid,
-                "user_id": user_id,
-                "title": "Disconnect Test",
-            })
-            assert create_res.status_code == 200
+    from app.services.chat_streamer import generate_chat_sse_stream
+    from nexau.archs.llm.llm_aggregators.events import TextMessageContentEvent
 
-            # Start streaming and disconnect prematurely after reading first chunk
-            payload = {
-                "session_id": sid,
-                "user_id": user_id,
-                "messages": "Count to 100 slowly",
-                "context": {"session_id": sid, "workspace_uri": "No Repo"},
-            }
+    agent = MagicMock()
+    subscriber_closed = asyncio.Event()
 
-            chunks_received = 0
-            try:
-                async with client.stream("POST", "/stream", json=payload, headers={"Accept": "text/event-stream"}) as resp:
-                    assert resp.status_code == 200
-                    async for line in resp.aiter_lines():
-                        if line.startswith("data:"):
-                            chunks_received += 1
-                            # Prematurely break to simulate client disconnect / network drop
-                            if chunks_received >= 1:
-                                break
-            except Exception:
-                pass
+    async def events(**_kwargs):
+        try:
+            yield TextMessageContentEvent(run_id="run", message_id="message", delta="first chunk")
+            await asyncio.Event().wait()
+        finally:
+            subscriber_closed.set()
 
-            assert chunks_received >= 1, "Should have received at least one chunk before client disconnect"
+    agent.handle_streaming_request = events
+    incoming = asyncio.Queue()
+    await incoming.put({"type": "http.request", "body": b"", "more_body": False})
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "method": "POST", "path": "/stream", "headers": [], "query_string": b"",
+    }
+    request = Request(scope, incoming.get)
+    response = StreamingResponse(
+        generate_chat_sse_stream(request=request, agent=agent, run_kwargs={}, session_id="test", eng=False),
+        media_type="text/event-stream",
+    )
+    chunks = []
 
-            # Allow loop to process the generator cleanup and cancel
-            await asyncio.sleep(0.1)
+    async def send(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            chunks.append(message["body"])
+            await incoming.put({"type": "http.disconnect"})
 
-            # Check that stop endpoint responds cleanly and agent is not stuck
-            stop_res = await client.post("/api/chat/stop", json={
-                "session_id": sid,
-                "user_id": user_id,
-                "force": True,
-            })
-            assert stop_res.status_code == 200
-            assert stop_res.json().get("status") == "success"
-
-            # Cleanup
-            await client.delete(f"/sessions/{sid}")
+    await asyncio.wait_for(response(scope, incoming.get, send), timeout=5)
+    await asyncio.wait_for(subscriber_closed.wait(), timeout=5)
+    assert any(b"first chunk" in chunk for chunk in chunks)
+    agent.handle_stop_request.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -149,12 +136,11 @@ async def test_client_disconnect_direct_is_disconnected_trigger():
             response = await stream_query_bridge(payload=payload, request=mock_request, path_session_id=sid)
             gen = response.body_iterator
 
-            # Iterating through generator should catch CancelledError and terminate agent
+            # Iterating through generator should detach the SSE subscriber.
             with pytest.raises((asyncio.CancelledError, GeneratorExit)):
                 await gen.__anext__()
 
-            assert mock_stop.called, "Server handle_stop_request must be called on client disconnect"
-            mock_stop.assert_called_with(user_id=user_id, session_id=sid, force=True)
+            mock_stop.assert_not_called()
 
 
 # ==============================================================================

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import UTC, datetime
@@ -7,8 +8,6 @@ from typing import Any
 
 from fastapi import HTTPException
 from nexau.archs.session import AgentRunActionKey, AgentRunActionService
-
-import json
 from nexau.archs.session.models import AgentRunActionModel, SessionModel
 from nexau.archs.session.orm import ComparisonFilter
 from nexau.core.messages import Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
@@ -116,6 +115,7 @@ def messages_to_transcript_lines(
     # 1. Index all tool results by tool_use_id
     tool_results: dict[str, str] = {}
     tool_errors: dict[str, bool] = {}
+    tool_unknown_outcomes: set[str] = set()
     tool_compacted: dict[str, bool] = {}
     for m in messages:
         for b in m.content:
@@ -138,6 +138,8 @@ def messages_to_transcript_lines(
                     content_str = f"{head}\n\n... [{omitted:,} characters elided; Truncated for rapid UI loading] ...\n\n{tail}"
                 tool_results[str(b.tool_use_id)] = content_str
                 tool_errors[str(b.tool_use_id)] = bool(getattr(b, "is_error", False))
+                if getattr(b, "outcome_unknown", False):
+                    tool_unknown_outcomes.add(str(b.tool_use_id))
                 tool_compacted[str(b.tool_use_id)] = is_comp
 
     lines = []
@@ -180,7 +182,18 @@ def messages_to_transcript_lines(
                 if is_denied:
                     decision_val = "deny"
                 is_failed = tool_errors.get(tc_id, False)
-                tool_status = "pending_approval" if is_pending else ("denied" if is_denied else ("failed" if is_failed else "completed"))
+                # An unapproved call has no result because permission is still
+                # pending, not because execution stopped mid-flight.
+                is_unknown = tc_id in tool_unknown_outcomes and not is_pending and not is_denied
+                if tc_id in tool_unknown_outcomes and (is_pending or is_denied):
+                    output_val = ""
+                tool_status = (
+                    "pending_approval" if is_pending else
+                    "denied" if is_denied else
+                    "unknown" if is_unknown else
+                    "failed" if is_failed else
+                    "completed"
+                )
                 # Schema normalization boundary - extract canonical tool properties
                 summary_raw = (
                     t_args.get("toolSummary")
@@ -189,7 +202,10 @@ def messages_to_transcript_lines(
                     or t_args.get("description")
                     or (pending_map.get(tc_id, {}).get("prompt") if pending_map else None)
                 )
-                summary_str = str(summary_raw) if summary_raw else None
+                summary_str = (
+                    "Outcome unknown. Verify current state before retrying."
+                    if is_unknown else str(summary_raw) if summary_raw else None
+                )
                 action_str = t_args.get("toolAction") or t_args.get("tool_action")
                 cmd_raw = (
                     t_args.get("CommandLine")
@@ -290,7 +306,6 @@ async def load_session_transcript(
 
         agent_run_service = AgentRunActionService(engine=eng)
         key = AgentRunActionKey(user_id=user_id, session_id=session_id, agent_id="")
-        messages = await agent_run_service.load_messages(key=key)
 
         # Hydrate nanosecond durations, run outcome status, and timestamps from native ledger
         try:
@@ -298,10 +313,25 @@ async def load_session_transcript(
                 AgentRunActionModel,
                 filters=ComparisonFilter.eq("session_id", session_id),
             )
-            actions = sorted(raw_actions, key=lambda a: getattr(a, "created_at_ns", 0) or 0)
+            actions = sorted(
+                raw_actions,
+                key=lambda action: (
+                    int(getattr(action, "created_at_ns", 0) or 0),
+                    str(getattr(action, "action_id", "") or ""),
+                ),
+            )
         except Exception as act_err:
             logger.debug(f"Could not load raw actions for session {session_id}: {act_err}")
             actions = []
+
+        # The UI transcript is a display projection over durable APPEND rows.
+        # Model input continues to use load_messages(), which follows the most
+        # recent compaction REPLACE anchor.
+        messages = (
+            await agent_run_service.load_display_messages(key=key, actions=actions)
+            if actions
+            else await agent_run_service.load_messages(key=key)
+        )
 
         if actions:
             run_meta: dict[str, dict[str, Any]] = {}
@@ -353,6 +383,18 @@ async def load_session_transcript(
                         if (m_role in ("assistant", Role.ASSISTANT)) and rm["first_asst_ns"] is None and ans > 0:
                             rm["first_asst_ns"] = ans
 
+            try:
+                from app.routers.chat import get_sse_server
+
+                runtime = get_sse_server()
+                for rid, rm in run_meta.items():
+                    if rm["start_ns"] and not rm["end_ns"]:
+                        rm["active"] = await runtime.is_stream_run_active(
+                            run_id=rid, user_id=user_id, session_id=session_id,
+                        )
+            except Exception as runtime_err:
+                logger.debug("Could not query active runtime for session %s: %s", session_id, runtime_err)
+
             for m in messages:
                 mid = str(getattr(m, "id", "") or "")
                 rid = msg_to_run.get(mid)
@@ -375,8 +417,14 @@ async def load_session_transcript(
                         raw_st = str(rm["status"]).lower()
                         norm_st = "aborted" if raw_st in ("cancelled", "abort", "aborted") else ("error" if raw_st in ("error", "failed") else "completed")
                         m.metadata["status"] = norm_st
+                    elif rm.get("start_ns") and not rm.get("end_ns"):
+                        if rm.get("active"):
+                            m.metadata["status"] = "running"
+                        else:
+                            m.metadata["status"] = "interrupted"
+                            m.metadata["error"] = "The runtime stopped before this run finished. Review completed tool actions before continuing."
                     else:
-                        m.metadata["status"] = "completed" 
+                        m.metadata["status"] = "completed"
                     if rm.get("reason"):
                         m.metadata["reason"] = rm["reason"]
                     m.metadata["run_id"] = rid
