@@ -146,7 +146,7 @@ const model = http.createServer(async (req, res) => {
     const messages = JSON.stringify(body.messages);
     const last = JSON.stringify(body.messages.at(-1));
     const marker = messages.includes('ALPHA') ? 'ALPHA' : 'BETA';
-    const isSummary = last.includes('Write a continuation summary');
+    const isSummary = last.includes('Summarize the conversation above');
     requests.push({ marker, isSummary, messages });
     if (isSummary) summaries.push({ marker, messages });
     const reply = () => {

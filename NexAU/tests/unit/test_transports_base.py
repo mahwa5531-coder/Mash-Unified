@@ -592,8 +592,8 @@ class TestTransportBase:
                     run_id="run_compaction_replay", phase="before_model", mode="regular",
                     success=True, original_message_count=12, compacted_message_count=5,
                 ))
-                captured_on_event(TextMessageContentEvent(message_id="m_compact", delta="answer after compaction"))
-                captured_on_event(RunFinishedEvent(thread_id="s_compact", run_id="run_compaction_replay"))
+                await asyncio.to_thread(captured_on_event, TextMessageContentEvent(message_id="m_compact", delta="answer after compaction"))
+                await asyncio.to_thread(captured_on_event, RunFinishedEvent(thread_id="s_compact", run_id="run_compaction_replay"))
                 return "done"
 
             mock_agent.run_async = AsyncMock(side_effect=fake_run_async)
