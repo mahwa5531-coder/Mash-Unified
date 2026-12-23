@@ -12,6 +12,7 @@ import { buildTurnArtifactMap, syncSessionSwitchingState } from './streamEventPa
 import { executeToolApproval } from './streamToolManager';
 import { prepareSteerTurn, prepareTurnMessages, resolveActiveSession, stopSessionStream, executeSessionUndo, runChatStream } from './streamRetryManager';
 import { syncAuthUsage } from '@/services/auth';
+import { fetchTranscript } from '@/services/sessions';
 import { createStreamProgress } from '@/services/stream';
 import type { PermissionMode } from '../components/composer/PermissionModeSelector';
 
@@ -125,8 +126,6 @@ export function useChatStream({
     targetSession.chatMessages = updatedMessages;
     targetSession.activeTurnId = targetTurnId;
     if (!isResume && !isRetry && !isReattach) {
-      targetSession.loadedRawCount += 2;
-      targetSession.totalHistoryCount += 2;
       if (!targetSession.isHistoryLoaded && targetSession.chatMessages.length === 2) targetSession.isHistoryLoaded = true;
     }
 
@@ -168,6 +167,16 @@ export function useChatStream({
       onStreamEnd: () => {
         if (activeSid === activeSessionIdRef.current) setIsStreaming(false);
         void syncAuthUsage();
+        if (targetSession.isHistoryLoaded && targetSession.totalHistoryCount > 0) {
+          // ponytail: reconcile actual transcript total after a run instead of guessing += 2;
+          // upgrade path is keyset pagination (before_seq/through_seq) in v0.2.0.
+          void fetchTranscript(activeSid, 1, true, 0).then((resp) => {
+            if (typeof resp?.total !== 'number' || resp.total <= 0) return;
+            const delta = Math.max(0, resp.total - targetSession.totalHistoryCount);
+            targetSession.totalHistoryCount = resp.total;
+            targetSession.loadedRawCount += delta;
+          }).catch(() => {});
+        }
       },
       onStreamSequence: (seq) => {
         targetSession.lastStreamEventSeq = Math.max(targetSession.lastStreamEventSeq || 0, seq);
@@ -206,7 +215,9 @@ export function useChatStream({
   const handleUndo = useCallback((flatIdx?: number, userText?: string, turnIdx?: number, turnId?: string) => {
     const activeSid = activeSessionIdRef.current || sessionId;
     if (!activeSid) return;
-    const msgs = executeSessionUndo(activeSid, flatIdx, turnIdx, turnId);
+    const msgs = executeSessionUndo(activeSid, flatIdx, turnIdx, turnId, (restored) => {
+      if (activeSid === activeSessionIdRef.current) setChatMessages(restored);
+    });
     if (msgs) setChatMessages(msgs);
     setIsStreaming(false);
     if (userText) handleSetInputPrompt(cleanUserPromptForComposer(userText));

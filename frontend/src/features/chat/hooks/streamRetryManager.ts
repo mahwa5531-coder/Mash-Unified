@@ -204,16 +204,31 @@ export function stopSessionStream(curSid: string): Message[] {
   return s.chatMessages;
 }
 
-export function executeSessionUndo(activeSid: string, flatIdx?: number, turnIdx?: number, turnId?: string): Message[] | null {
+export function executeSessionUndo(
+  activeSid: string,
+  flatIdx?: number,
+  turnIdx?: number,
+  turnId?: string,
+  onFailure?: (restoredMessages: Message[]) => void,
+): Message[] | null {
   const s = sessionStore.get(activeSid);
   if (!s) return null;
   s.abortController?.abort();
   s.isStreaming = false;
+  const previousMessages = s.chatMessages;
   s.chatMessages = computeUndoMessages(s.chatMessages, flatIdx);
   notifyStoreListeners();
+  const rollback = (reason: unknown) => {
+    console.warn(`Undo failed for session ${activeSid}:`, reason);
+    s.chatMessages = previousMessages;
+    notifyStoreListeners();
+    onFailure?.(previousMessages);
+  };
   safeFetch(`${BASE_URL}/sessions/${activeSid}/undo`, {
     method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from_turn: turnIdx ?? 0, turn_id: turnId }),
-  }).catch(() => {});
+  })
+    .then((res) => { if (!res.ok) rollback(`HTTP ${res.status}`); })
+    .catch(rollback);
   return s.chatMessages;
 }
 

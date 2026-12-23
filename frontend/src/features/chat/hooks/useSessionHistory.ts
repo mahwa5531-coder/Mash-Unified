@@ -63,18 +63,30 @@ export function useSessionHistory({
       const olderLines = resp.lines || [];
 
       if (olderLines.length > 0) {
-        s.rawLines = [...olderLines, ...(s.rawLines || [])];
-        s.loadedRawCount += olderLines.length;
+        // ponytail: dedup by message id so offset drift or concurrent writes never render duplicate rows.
+        const existingIds = new Set((s.rawLines || []).map((line) => String(line?.id || '')).filter(Boolean));
+        const uniqueOlderLines = olderLines.filter((line) => {
+          const id = String(line?.id || '');
+          return !id || !existingIds.has(id);
+        });
         s.totalHistoryCount = resp.total || s.totalHistoryCount;
 
-        const olderMsgs = parseSessionHistory(olderLines);
-        const olderTurns = buildTurns(olderMsgs);
-        s.chatMessages = [...olderMsgs, ...s.chatMessages];
+        if (uniqueOlderLines.length > 0) {
+          s.rawLines = [...uniqueOlderLines, ...(s.rawLines || [])];
+          s.loadedRawCount += uniqueOlderLines.length;
 
-        if (activeSessionIdRef.current === curSid) {
-          // pass the exact count of prepended turns so Virtuoso's firstItemIndex decrements atomically
-          onPrepend(s.chatMessages, olderTurns.length);
-          updatePaginationState(s);
+          const olderMsgs = parseSessionHistory(uniqueOlderLines);
+          const olderTurns = buildTurns(olderMsgs);
+          s.chatMessages = [...olderMsgs, ...s.chatMessages];
+
+          if (activeSessionIdRef.current === curSid) {
+            // pass the exact count of prepended turns so Virtuoso's firstItemIndex decrements atomically
+            onPrepend(s.chatMessages, olderTurns.length);
+            updatePaginationState(s);
+          }
+        } else {
+          s.loadedRawCount = Math.min(s.totalHistoryCount, s.loadedRawCount + olderLines.length);
+          if (activeSessionIdRef.current === curSid) updatePaginationState(s);
         }
       } else {
         s.loadedRawCount = s.totalHistoryCount;
