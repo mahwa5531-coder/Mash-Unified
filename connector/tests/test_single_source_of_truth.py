@@ -168,3 +168,48 @@ def test_compaction_preserves_audit_mutation_results():
         isinstance(block, TextBlock) and "Audit system instructions" in block.text
         for message in compacted for block in message.content
     )
+
+
+def test_stop_agent_bridge_returns_500_on_error_without_dropping_lock():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.routers import chat as chat_router
+
+    failing_server = MagicMock()
+    failing_server.handle_stop_request = AsyncMock(side_effect=RuntimeError("stop boom"))
+    fake_engine = MagicMock()
+    fake_engine.delete = AsyncMock()
+
+    with (
+        patch.object(chat_router, "get_sse_server", return_value=failing_server),
+        patch.object(chat_router, "get_engine", return_value=fake_engine),
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(chat_router.stop_agent_bridge(session_id="sess_stop_err"))
+
+    assert exc_info.value.status_code == 500
+    assert "stop boom" in exc_info.value.detail
+    fake_engine.delete.assert_not_awaited()
+
+
+def test_undo_session_turn_returns_500_on_database_error():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.services.session_lifecycle import undo_session_turn
+
+    failing_engine = MagicMock()
+    failing_engine.find_many = AsyncMock(side_effect=RuntimeError("db down"))
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(undo_session_turn(failing_engine, session_id="sess_undo_err"))
+
+    assert exc_info.value.status_code == 500
+    assert "db down" in exc_info.value.detail

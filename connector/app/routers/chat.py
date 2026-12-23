@@ -76,6 +76,7 @@ async def stop_agent_bridge(payload: StopPayload | None = None, session_id: str 
         stop_reason = getattr(res, "stop_reason", "stopped")
     except Exception as e:
         logger.warning("Stop error: %s", e)
+        raise HTTPException(status_code=500, detail=f"Failed to stop agent run: {e}") from e
     if sid:
         with contextlib.suppress(Exception):
             from nexau.archs.session.models.agent_lock import AgentLockModel
