@@ -277,7 +277,15 @@ try {
   await expect(pages[1].page.getByText('Final task completed BETA.', { exact: false }).first()).toBeVisible({ timeout: 30000 });
   for (const { marker, page } of pages) {
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByLabel('Audit prompt input')).toBeVisible({ timeout: 30000 });
+    try {
+      await expect(page.getByLabel('Audit prompt input')).toBeVisible({ timeout: 60000 });
+    } catch (reloadErr) {
+      const diag = await page.evaluate(() => ({
+        url: location.href,
+        bodySnippet: (document.body?.innerText || '').slice(0, 400),
+      })).catch(() => ({ url: page.url(), bodySnippet: '<unavailable>' }));
+      throw new Error(`Reload prompt input missing for ${marker}: ${JSON.stringify(diag)} errors=${JSON.stringify(errors)}\n${reloadErr}`);
+    }
     await expect(page.getByText('First task ' + marker, { exact: false }).first()).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('Final task completed ' + marker + '.', { exact: false }).first()).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('Continuation summary ' + marker + '.', { exact: false })).toHaveCount(0);

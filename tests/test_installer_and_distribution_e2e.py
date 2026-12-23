@@ -26,15 +26,29 @@ def test_distribution_package_e2e():
     root_dir = Path(__file__).resolve().parent.parent
     pkg_version = json.loads((root_dir / 'package.json').read_text(encoding='utf-8'))['version']
     release_dir = root_dir / 'dist' / 'release'
-    installer_exe = release_dir / f'Mash-Setup-{pkg_version}.exe'
-    if not installer_exe.exists():
-        installer_exe = release_dir / f'Mash Setup {pkg_version}.exe'
-    
+    installer_exe = next(
+        (
+            p
+            for p in (
+                release_dir / f'LedgerVouch-Setup-{pkg_version}.exe',
+                release_dir / f'LedgerVouch Setup {pkg_version}.exe',
+                release_dir / f'Mash-Setup-{pkg_version}.exe',
+                release_dir / f'Mash Setup {pkg_version}.exe',
+            )
+            if p.exists()
+        ),
+        release_dir / f'LedgerVouch-Setup-{pkg_version}.exe',
+    )
+
     blockmap_file = release_dir / f"{installer_exe.name}.blockmap"
     latest_yml = release_dir / 'latest.yml'
-    
+
     unpacked_dir = release_dir / 'win-unpacked'
-    mash_exe = unpacked_dir / 'Mash.exe'
+    mash_exe = (
+        unpacked_dir / 'LedgerVouch.exe'
+        if (unpacked_dir / 'LedgerVouch.exe').exists()
+        else unpacked_dir / 'Mash.exe'
+    )
     asar_file = unpacked_dir / 'resources' / 'app.asar'
     sidecar_exe = unpacked_dir / 'resources' / 'bin' / 'connector' / 'connector.exe'
 
@@ -58,7 +72,7 @@ def test_distribution_package_e2e():
     print(">>> 2. VERIFYING UNPACKED PRODUCTION BUNDLE <<<")
     print("="*70)
     
-    assert mash_exe.exists(), f"Mash.exe missing: {mash_exe}"
+    assert mash_exe.exists(), f"Desktop executable missing: {mash_exe}"
     print(f"[OK] Main Executable: {mash_exe.name} ({mash_exe.stat().st_size / (1024*1024):.1f} MB)")
     
     assert asar_file.exists(), f"app.asar missing: {asar_file}"

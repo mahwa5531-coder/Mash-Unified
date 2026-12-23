@@ -46,7 +46,6 @@ from nexau.archs.main_sub.config import AgentConfig
 from nexau.archs.main_sub.execution.executor import Executor
 from nexau.archs.main_sub.execution.llm_caller import (
     LLMCaller,
-    _ensure_tool_results,
     _prepare_chat_completion_kwargs,
 )
 from nexau.archs.main_sub.execution.model_response import ModelResponse
@@ -56,6 +55,7 @@ from nexau.archs.sandbox.local_sandbox import LocalSandbox
 from nexau.archs.session import InMemoryDatabaseEngine, SessionManager
 from nexau.archs.tool.tool import Tool
 from nexau.core.messages import (
+    ensure_tool_use_results,
     Message,
     ReasoningBlock,
     Role,
@@ -215,7 +215,7 @@ def test_scenario_3_ump_to_openai_payload_serialization():
             ],
         ),
     ]
-    repaired = _ensure_tool_results(orphaned_messages)
+    repaired = ensure_tool_use_results(orphaned_messages)
     assert len(repaired) == 2, "Orphaned tool call must be appended with synthetic tool result"
     assert isinstance(repaired[1].content[0], ToolResultBlock)
     assert repaired[1].content[0].tool_use_id == "call_orphan_1"
