@@ -361,9 +361,11 @@ async def undo_session_turn(
         undo_id = generate_run_id()
         await AgentRunActionService(engine=eng).persist_undo(key=AgentRunActionKey(user_id=uid, session_id=session_id, agent_id=root_agent), run_id=undo_id, root_run_id=undo_id, undo_before_run_id=target_run_id)
         return {"status": "success", "deleted": 1, "undone_run_id": target_run_id}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning(f"Undo error for session {session_id}: {e}")
-        return {"status": "success", "deleted": 0}
+        raise HTTPException(status_code=500, detail=f"Failed to undo turn: {e}") from e
 
 
 async def fork_session(engine: Any, session_id: str, user_id: str = "default_user", title: str | None = None) -> dict[str, Any]:
