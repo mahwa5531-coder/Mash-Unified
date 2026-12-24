@@ -2,9 +2,9 @@
 
 import { useState, useRef, useCallback, MouseEvent as ReactMouseEvent } from 'react';
 
-const MIN_WIDTH = 280;
-const MAX_WIDTH = 380;
-const DEFAULT_WIDTH = 280;
+export const SIDEBAR_MIN_WIDTH = 280;
+export const SIDEBAR_MAX_WIDTH = 380;
+export const SIDEBAR_DEFAULT_WIDTH = 280;
 
 interface UseSidebarResizeProps {
   controlledWidth?: number;
@@ -21,16 +21,16 @@ export function useSidebarResize({
         const saved = localStorage.getItem('mash_sidebar_width');
         if (saved) {
           const parsed = parseInt(saved, 10);
-          if (!isNaN(parsed)) return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, parsed));
+          if (!isNaN(parsed)) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed));
         }
       } catch {}
     }
-    return DEFAULT_WIDTH;
+    return SIDEBAR_DEFAULT_WIDTH;
   });
   const effectiveWidth = controlledWidth !== undefined ? controlledWidth : internalWidth;
   const isResizingRef = useRef<boolean>(false);
   const startXRef = useRef<number>(0);
-  const startWidthRef = useRef<number>(DEFAULT_WIDTH);
+  const startWidthRef = useRef<number>(SIDEBAR_DEFAULT_WIDTH);
 
   const startResizing = useCallback((e: ReactMouseEvent) => {
     e.preventDefault();
@@ -46,7 +46,7 @@ export function useSidebarResize({
     const handleMouseMove = (ev: MouseEvent) => {
       if (!isResizingRef.current) return;
       const delta = ev.clientX - startXRef.current;
-      pendingWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidthRef.current + delta));
+      pendingWidth = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, startWidthRef.current + delta));
 
       if (resizeRaf === null) {
         resizeRaf = requestAnimationFrame(() => {
@@ -70,6 +70,12 @@ export function useSidebarResize({
       document.body.style.cursor = '';
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
+      // Flush final drag width even if mouseup arrived before the queued rAF fired.
+      if (onWidthChange) {
+        onWidthChange(pendingWidth);
+      } else {
+        setInternalWidth(pendingWidth);
+      }
       try {
         localStorage.setItem('mash_sidebar_width', String(pendingWidth));
       } catch {}

@@ -21,6 +21,11 @@ import { OfflineToast } from '@/components/layout/OfflineToast';
 import { useOfflineStatus } from '@/hooks/useOfflineStatus';
 import { WorkbenchShell } from '@/primitives';
 import { MashBrandIcon } from '@/primitives/MashBrandIcon';
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+} from '@/features/sessions/hooks/useSidebarResize';
 
 export default function Home() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -36,11 +41,11 @@ export default function Home() {
         const saved = localStorage.getItem('mash_sidebar_width');
         if (saved) {
           const parsed = parseInt(saved, 10);
-          if (!isNaN(parsed)) return Math.min(380, Math.max(270, parsed));
+          if (!isNaN(parsed)) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed));
         }
       } catch {}
     }
-    return 270;
+    return SIDEBAR_DEFAULT_WIDTH;
   });
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
   const [isRightSidebarMaximized, setIsRightSidebarMaximized] = useState(false);

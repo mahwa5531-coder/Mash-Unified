@@ -458,8 +458,8 @@ export default function Sidebar({
       onClick={() => setActiveMenuSessionId(null)}
     >
       {/* Draggable Resizer Handle */}
-      <div 
-        className="absolute -right-1.5 top-0 w-3 h-full cursor-col-resize z-50 group flex items-center justify-center select-none"
+      <div
+        className="absolute right-0 top-0 w-2 h-full cursor-col-resize z-50 group flex items-center justify-center select-none"
         onMouseDown={startResizing}
         title="Drag to resize sidebar"
       >
@@ -530,8 +530,8 @@ export default function Sidebar({
         </div>
 
         {/* Ambient Bottom Scroll Fade */}
-        <div 
-          className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[var(--bg-sidebar)] via-[var(--bg-sidebar)]/85 to-transparent transition-opacity duration-150 z-10 ${
+        <div
+          className={`pointer-events-none absolute inset-x-0 bottom-0 h-3 bg-gradient-to-t from-[var(--bg-sidebar)] via-[var(--bg-sidebar)]/85 to-transparent transition-opacity duration-150 z-10 ${
             canScrollDown ? 'opacity-100' : 'opacity-0'
           }`}
         />

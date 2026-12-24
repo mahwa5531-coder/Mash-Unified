@@ -261,7 +261,7 @@ export default function SafeFileViewer({
       ) : isMarkdown && viewMode === 'preview' ? (
         <div
           data-mash-viewer-root="true"
-          className="@container flex-1 overflow-auto custom-scrollbar min-h-full bg-[var(--bg-app)] text-zinc-900 dark:text-zinc-100"
+          className="@container flex-1 overflow-auto custom-scrollbar min-h-full bg-[var(--bg-app)] text-zinc-900 dark:text-zinc-100 select-text"
         >
           <ErrorBoundary
             scope="markdown-viewer"

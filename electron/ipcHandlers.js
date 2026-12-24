@@ -205,7 +205,7 @@ function registerIpcHandlers({
     if (app.isPackaged) {
       try {
         const { autoUpdater } = require('electron-updater');
-        autoUpdater.quitAndInstall(false, true);
+        autoUpdater.quitAndInstall(true, true);
         return;
       } catch (_) {}
     }
