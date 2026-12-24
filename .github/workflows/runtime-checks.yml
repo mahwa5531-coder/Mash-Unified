@@ -21,11 +21,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-          cache: pip
-      - name: Install Python dependencies
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.6'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Python dependencies (locked)
         run: |
-          python -m pip install -r requirements.txt
-          python -m pip install ruff pytest pytest-asyncio pytest-timeout respx httpx anyio
+          uv sync --locked --no-default-groups --group ci
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Check Python syntax and undefined names
         run: python -m ruff check NexAU/ connector/ --select E9,F821
       - name: Lint the required-test runner and storage regression
@@ -97,9 +102,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-          cache: pip
-      - name: Install Python dependencies
-        run: python -m pip install --prefer-binary -r requirements.txt
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.6'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Python dependencies (locked)
+        run: |
+          uv sync --locked --no-default-groups
+          echo "$env:GITHUB_WORKSPACE\.venv\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Install root Electron dependencies
         run: npm ci
       - name: Install frontend Playwright dependencies
