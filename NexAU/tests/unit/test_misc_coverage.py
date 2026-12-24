@@ -360,7 +360,7 @@ class TestSlidingWindowAsyncPaths:
             summary_api_type="openai_chat_completion",
         )
         with patch.object(sw, "_generate_summary_async", side_effect=RuntimeError("fail")):
-            with pytest.raises(RuntimeError, match="All async chunk summaries failed"):
+            with pytest.raises(RuntimeError, match="Incomplete async chunked summarization"):
                 await sw._chunked_summary_async(
                     [Message(role=Role.USER, content=[TextBlock(text="Hello")])],
                     chunk_token_limit=50,

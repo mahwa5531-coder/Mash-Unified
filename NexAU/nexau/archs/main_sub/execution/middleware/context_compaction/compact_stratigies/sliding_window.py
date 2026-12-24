@@ -428,22 +428,17 @@ class SlidingWindowCompaction:
         logger.info(f"[SlidingWindowCompaction] Async split into {len(chunks)} chunks")
 
         chunk_summaries: list[str] = []
-        failed_chunks: list[int] = []
         for i, chunk in enumerate(chunks):
             try:
                 summary = await self._generate_summary_async(chunk)
                 chunk_summaries.append(summary)
                 logger.info(f"[SlidingWindowCompaction] Async chunk {i + 1}/{len(chunks)} summarized")
             except Exception as e:
-                failed_chunks.append(i + 1)
                 logger.warning(f"[SlidingWindowCompaction] Async chunk {i + 1}/{len(chunks)} failed: {e}")
-
-        if failed_chunks:
-            if len(failed_chunks) == len(chunks):
-                raise RuntimeError("All async chunk summaries failed")
-            raise RuntimeError(
-                f"Incomplete async chunked summarization: {len(failed_chunks)}/{len(chunks)} chunks failed ({failed_chunks})"
-            )
+                # Fail fast: partial chunk summaries are rejected, so continuing wastes retries/tokens.
+                raise RuntimeError(
+                    f"Incomplete async chunked summarization: chunk {i + 1}/{len(chunks)} failed"
+                ) from e
 
         if not chunk_summaries:
             raise RuntimeError("All async chunk summaries failed")
@@ -545,24 +540,19 @@ class SlidingWindowCompaction:
         chunks = self._split_into_chunks(messages, chunk_token_limit)
         logger.info(f"[SlidingWindowCompaction] Split into {len(chunks)} chunks")
 
-        # Summarize each chunk independently; never silently drop a failed chunk
+        # Summarize each chunk independently; fail fast so we never silently drop
+        # a failed chunk or waste retries/tokens on remaining chunks.
         chunk_summaries: list[str] = []
-        failed_chunks: list[int] = []
         for i, chunk in enumerate(chunks):
             try:
                 summary = self._generate_summary(chunk)
                 chunk_summaries.append(summary)
                 logger.info(f"[SlidingWindowCompaction] Chunk {i + 1}/{len(chunks)} summarized")
             except Exception as e:
-                failed_chunks.append(i + 1)
                 logger.warning(f"[SlidingWindowCompaction] Chunk {i + 1}/{len(chunks)} failed: {e}")
-
-        if failed_chunks:
-            if len(failed_chunks) == len(chunks):
-                raise RuntimeError("All chunk summaries failed")
-            raise RuntimeError(
-                f"Incomplete chunked summarization: {len(failed_chunks)}/{len(chunks)} chunks failed ({failed_chunks})"
-            )
+                raise RuntimeError(
+                    f"Incomplete chunked summarization: chunk {i + 1}/{len(chunks)} failed"
+                ) from e
 
         if not chunk_summaries:
             raise RuntimeError("All chunk summaries failed")

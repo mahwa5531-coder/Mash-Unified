@@ -586,6 +586,7 @@ class TestChunkedSummary:
             Message(role=Role.USER, content=[TextBlock(text="q2")]),
             Message(role=Role.ASSISTANT, content=[TextBlock(text="a2")]),
         ]
-        with patch.object(compaction, "_generate_summary", side_effect=RuntimeError("fail")):
-            with pytest.raises(RuntimeError, match="All chunk summaries failed"):
+        with patch.object(compaction, "_generate_summary", side_effect=RuntimeError("fail")) as mock_gen:
+            with pytest.raises(RuntimeError, match="Incomplete chunked summarization"):
                 compaction._chunked_summary(msgs, chunk_token_limit=150)
+            assert mock_gen.call_count == 1
