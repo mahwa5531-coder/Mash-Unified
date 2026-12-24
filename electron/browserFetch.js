@@ -13,21 +13,27 @@ const DEFAULT_TIMEOUT_MS = 15000;
 
 function isPrivateIp(ip) {
   if (!ip) return true;
-  const clean = ip.replace(/^::ffff:/i, '');
+  const clean = String(ip).trim().replace(/^\[|\]$/g, '').split('%')[0].replace(/^::ffff:/i, '');
   if (net.isIPv4(clean)) {
     const [a, b] = clean.split('.').map(Number);
     return (
       a === 0 ||
       a === 10 ||
+      (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10
       a === 127 ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
+      (a === 192 && b === 168) ||
+      a >= 224 // multicast & reserved
     );
   }
   if (net.isIPv6(clean)) {
     const low = clean.toLowerCase();
-    return low === '::1' || low === '::' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe80');
+    if (low === '::1' || low === '::' || low.startsWith('fc') || low.startsWith('fd')) return true;
+    // Full fe80::/10 link-local range (fe80..febf).
+    const firstHextet = parseInt(low.split(':')[0] || '0', 16);
+    if ((firstHextet & 0xffc0) === 0xfe80) return true;
+    return false;
   }
   return true;
 }
@@ -42,7 +48,7 @@ async function assertAllowedPublicUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`Disallowed URL scheme: ${parsed.protocol}`);
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new Error(`Disallowed local hostname: ${host}`);
   }
@@ -85,12 +91,17 @@ async function fetchWithSandboxedWindow(rawUrl, timeoutMs = DEFAULT_TIMEOUT_MS) 
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
   );
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (ev, nextUrl) => {
-    assertAllowedPublicUrl(nextUrl).catch(() => ev.preventDefault());
-  });
-  win.webContents.on('will-redirect', (ev, nextUrl) => {
-    assertAllowedPublicUrl(nextUrl).catch(() => ev.preventDefault());
-  });
+  const guardNavigation = (ev, nextUrl) => {
+    // Electron does not await Promises in will-navigate/will-redirect: cancel synchronously first.
+    ev.preventDefault();
+    assertAllowedPublicUrl(nextUrl)
+      .then((safeUrl) => {
+        if (!win.isDestroyed()) win.loadURL(safeUrl).catch(() => {});
+      })
+      .catch(() => {});
+  };
+  win.webContents.on('will-navigate', guardNavigation);
+  win.webContents.on('will-redirect', guardNavigation);
 
   const cappedTimeout = Math.max(3000, Math.min(Number(timeoutMs) || DEFAULT_TIMEOUT_MS, 25000));
   let timer = null;

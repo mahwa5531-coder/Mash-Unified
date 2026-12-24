@@ -1,7 +1,7 @@
 # Bank Reconciliation Testing
 
 ## Purpose
-Verify year-end BRS for all accounts. Test long-outstanding items, stale cheques, unidentified credits/debits, year-end BRS vs subsequent clearing, items >6 months.
+Verify year-end BRS for all accounts. Test long-outstanding items, stale cheques (>3 months per RBI validity), unidentified credits/debits, year-end BRS vs subsequent clearing, and ageing >6 months.
 
 ## Scope
 - USE WHEN: All bank accounts; material year-end BRS items.
@@ -30,7 +30,8 @@ Verify year-end BRS for all accounts. Test long-outstanding items, stale cheques
 - BRS reconciles bank balance per bank to per books.
 - Outstanding cheques: issued but not cleared; verify subsequent clearing.
 - Outstanding deposits: deposited but not credited; verify subsequent clearing.
-- Items >6 months: stale cheque per RBI; write-back to income or investigate.
+- Stale cheques (>3 months): per RBI circular (effective April 1, 2012), cheque validity is 3 months from the date of instrument; cheques unpresented beyond 3 months are stale for bank payment.
+- Items >6 months: separate long-outstanding audit ageing/investigation threshold (not the RBI cheque-validity rule); investigate and assess write-back or adjustment.
 - SA 240.A6: Stale items, unidentified credits — fraud indicators.
 - Sec 269ST/269SS/269T (IT Act): cash transactions; relevant for cash BRS items.
 - RBI Master Direction: Cheque validity 3 months.
@@ -42,7 +43,8 @@ Verify year-end BRS for all accounts. Test long-outstanding items, stale cheques
 3. Verify arithmetical accuracy of BRS.
 4. Test outstanding cheques:
    - Vouch to cheque register; verify subsequent clearing.
-   - IF >6 months outstanding → stale; write-back to income.
+   - IF >3 months old → cheque is stale per RBI validity period; verify status, reissue, or write-back assessment.
+   - IF >6 months outstanding → escalate as long-outstanding audit exception and assess write-back to income.
 5. Test outstanding deposits:
    - Vouch to deposit slips; verify subsequent clearing.
    - IF >6 months outstanding → investigate; possible fictitious entry.

@@ -76,7 +76,7 @@ Verify GST compliance and balances. Test GSTR-1 vs books, GSTR-3B vs books, GSTR
 - Are GST refund claims genuine, or overstated?
 
 ## Considerations
-- GSTR-2B is auto-populated; only GSTR-2B ITC is eligible.
+- GSTR-2B is an auto-populated reconciliation and availability input, **not sufficient proof of ITC eligibility** on its own. A matching GSTR-2B entry must still be independently tested for Section 16 eligibility conditions, Section 17(5) blocked-credit restrictions, receipt of goods/services, payment within 180 days, and valid tax invoice documentation.
 - ITC under RCM utilised to pay RCM output tax only.
 - Sec 16(2)(aa): ITC available only if invoice furnished by supplier in GSTR-1.
 - Cross-charge (cross-state supply within same entity): GST on open market value.

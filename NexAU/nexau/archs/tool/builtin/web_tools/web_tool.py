@@ -174,6 +174,93 @@ def _fetch_via_electron_browser(url: str, timeout: int) -> dict[str, Any] | None
         return None
 
 
+_MAX_WEB_REDIRECTS = 5
+_CGNAT_NETWORK = None
+
+
+def _is_disallowed_ip(raw_ip: str) -> bool:
+    """Return True if an IPv4/IPv6 literal is non-public (loopback, private, link-local, CGNAT, multicast, reserved)."""
+    import ipaddress
+
+    global _CGNAT_NETWORK
+    if _CGNAT_NETWORK is None:
+        _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+    clean = raw_ip.strip().strip("[]").split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(clean)
+    except ValueError:
+        return True
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    ):
+        return True
+    if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NETWORK:
+        return True
+    return False
+
+
+def _assert_public_http_url(raw_url: str) -> str:
+    """Validate that raw_url is http(s) and resolves exclusively to public IP addresses."""
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(str(raw_url).strip())
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Disallowed URL scheme: {parsed.scheme or 'none'}")
+    host = (parsed.hostname or "").strip().strip("[]").lower()
+    if not host or host == "localhost" or host.endswith(".local") or host.endswith(".internal"):
+        raise ValueError(f"Disallowed local hostname: {host or 'empty'}")
+
+    # Direct IP literal check before DNS lookup.
+    try:
+        import ipaddress
+
+        ipaddress.ip_address(host.split("%", 1)[0])
+        if _is_disallowed_ip(host):
+            raise ValueError(f"Disallowed non-public IP: {host}")
+        return parsed.geturl()
+    except ValueError as ip_err:
+        if "Disallowed" in str(ip_err):
+            raise
+
+    infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    if not infos:
+        raise ValueError(f"Could not resolve host: {host}")
+    for info in infos:
+        sockaddr = info[4]
+        resolved_ip = str(sockaddr[0])
+        if _is_disallowed_ip(resolved_ip):
+            raise ValueError(f"Host {host} resolved to disallowed non-public IP: {resolved_ip}")
+    return parsed.geturl()
+
+
+def _get_with_validated_redirects(client: httpx.Client, url: str, headers: dict[str, str]) -> httpx.Response:
+    """Perform HTTP GET with manual redirect handling, validating every hop against SSRF."""
+    from urllib.parse import urljoin
+
+    current_url = _assert_public_http_url(url)
+    for _ in range(_MAX_WEB_REDIRECTS + 1):
+        response = client.get(current_url, headers=headers)
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("location")
+            if not location:
+                response.raise_for_status()
+            next_url = urljoin(current_url, location)
+            current_url = _assert_public_http_url(next_url)
+            continue
+        response.raise_for_status()
+        return response
+    raise ValueError(f"Too many redirects (max {_MAX_WEB_REDIRECTS})")
+
+
 def web_read(
     url: str,
     timeout: int = 100,
@@ -229,9 +316,8 @@ def web_read(
             "Accept-Language": "en-US,en;q=0.5",
         }
 
-        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-            response = client.get(url, headers=headers)
-            response.raise_for_status()
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            response = _get_with_validated_redirects(client, url, headers)
 
         content = response.text
         content_type = response.headers.get("content-type", "")
