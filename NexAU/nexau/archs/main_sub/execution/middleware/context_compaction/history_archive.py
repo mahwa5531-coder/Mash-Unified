@@ -314,26 +314,31 @@ class BoundaryRecord:
     summary_message_id: str | None
     preview: str
     extracted_images: int = 0
+    op_id: str | None = None
+    source_digest: str | None = None
 
     def to_line_dict(self) -> dict[str, Any]:
-        return {
-            BOUNDARY_KEY: {
-                "round": self.round,
-                "compacted_at": self.compacted_at,
-                "agent_id": self.agent_id,
-                "run_id": self.run_id,
-                "trigger_reason": self.trigger_reason,
-                "strategy": self.strategy,
-                "tokens_before": self.tokens_before,
-                "tokens_after": self.tokens_after,
-                "removed_message_count": self.removed_message_count,
-                "first_message_id": self.first_message_id,
-                "last_message_id": self.last_message_id,
-                "summary_message_id": self.summary_message_id,
-                "preview": self.preview,
-                "extracted_images": self.extracted_images,
-            }
+        payload: dict[str, Any] = {
+            "round": self.round,
+            "compacted_at": self.compacted_at,
+            "agent_id": self.agent_id,
+            "run_id": self.run_id,
+            "trigger_reason": self.trigger_reason,
+            "strategy": self.strategy,
+            "tokens_before": self.tokens_before,
+            "tokens_after": self.tokens_after,
+            "removed_message_count": self.removed_message_count,
+            "first_message_id": self.first_message_id,
+            "last_message_id": self.last_message_id,
+            "summary_message_id": self.summary_message_id,
+            "preview": self.preview,
+            "extracted_images": self.extracted_images,
         }
+        if self.op_id is not None:
+            payload["op_id"] = self.op_id
+        if self.source_digest is not None:
+            payload["source_digest"] = self.source_digest
+        return {BOUNDARY_KEY: payload}
 
 
 class HistoryArchiveWriter:
@@ -431,11 +436,25 @@ class HistoryArchiveWriter:
         )
 
     @staticmethod
-    def _scan_transcript(sandbox: BaseSandbox, archive_dir: str) -> tuple[int, int]:
-        """Scan existing transcript.jsonl boundaries to recover (next_round, total_archived)."""
+    def _compute_op_identity(archive_dir: str, removed: list[Message]) -> tuple[str, str]:
+        """Compute deterministic (op_id, source_digest) for idempotent compaction retries."""
+        h = hashlib.sha256()
+        for m in removed:
+            h.update(str(m.id).encode("utf-8", errors="replace"))
+            h.update(b"\0")
+            h.update(m.model_dump_json(exclude={"created_at"}).encode("utf-8", errors="replace"))
+            h.update(b"\n")
+        source_digest = h.hexdigest()
+        op_seed = f"{archive_dir}\0{source_digest}".encode("utf-8", errors="replace")
+        op_id = hashlib.sha256(op_seed).hexdigest()[:24]
+        return op_id, source_digest
+
+    @staticmethod
+    def _scan_transcript_full(sandbox: BaseSandbox, archive_dir: str) -> tuple[int, int, dict[str, BoundaryRecord]]:
+        """Validate existing transcript.jsonl and return (next_round, total_archived, committed_ops)."""
         path = sandbox.join_path(archive_dir, TRANSCRIPT_FILENAME)
         if not sandbox.file_exists(path):
-            return 1, 0
+            return 1, 0, {}
         try:
             res = sandbox.read_file(path, encoding="utf-8", binary=False)
         except Exception as exc:
@@ -443,28 +462,64 @@ class HistoryArchiveWriter:
         if res.status != SandboxStatus.SUCCESS or not isinstance(res.content, str):
             raise ArchiveError(f"Existing archive unreadable at {path}: status={res.status}")
 
+        non_empty_lines = [raw.strip() for raw in res.content.splitlines() if raw.strip()]
         max_round = 0
         total = 0
-        for raw_line in res.content.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
+        ops: dict[str, BoundaryRecord] = {}
+        last_idx = len(non_empty_lines) - 1
+
+        for idx, line in enumerate(non_empty_lines):
             try:
                 obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                if idx == last_idx:
+                    logger.warning(
+                        "[HistoryArchiveWriter] Incomplete trailing record detected in %s; preserving bytes untouched: %s",
+                        path,
+                        exc,
+                    )
+                    continue
+                raise ArchiveError(f"Corrupt interior record at non-empty line {idx + 1} in {path}: {exc}") from exc
+
             if isinstance(obj, dict) and BOUNDARY_KEY in obj:
                 obj_dict: dict[str, Any] = cast("dict[str, Any]", obj)
                 b_raw = obj_dict[BOUNDARY_KEY]
-                if isinstance(b_raw, dict):
-                    bd: dict[str, Any] = cast("dict[str, Any]", b_raw)
-                    r = bd.get("round")
-                    if isinstance(r, int) and r > max_round:
-                        max_round = r
-                    removed = bd.get("removed_message_count")
-                    if isinstance(removed, int):
-                        total += removed
-        return max_round + 1, total
+                if not isinstance(b_raw, dict):
+                    raise ArchiveError(f"Malformed boundary record at line {idx + 1} in {path}")
+                bd: dict[str, Any] = cast("dict[str, Any]", b_raw)
+                r = bd.get("round")
+                if isinstance(r, int) and r > max_round:
+                    max_round = r
+                removed = bd.get("removed_message_count")
+                if isinstance(removed, int):
+                    total += removed
+                op_id = bd.get("op_id")
+                if isinstance(op_id, str) and op_id:
+                    ops[op_id] = BoundaryRecord(
+                        round=int(r) if isinstance(r, int) else max_round,
+                        compacted_at=str(bd.get("compacted_at") or ""),
+                        agent_id=bd.get("agent_id") if isinstance(bd.get("agent_id"), str) else None,
+                        run_id=bd.get("run_id") if isinstance(bd.get("run_id"), str) else None,
+                        trigger_reason=str(bd.get("trigger_reason") or ""),
+                        strategy=str(bd.get("strategy") or ""),
+                        tokens_before=bd.get("tokens_before") if isinstance(bd.get("tokens_before"), int) else None,
+                        tokens_after=bd.get("tokens_after") if isinstance(bd.get("tokens_after"), int) else None,
+                        removed_message_count=int(removed) if isinstance(removed, int) else 0,
+                        first_message_id=str(bd.get("first_message_id") or ""),
+                        last_message_id=str(bd.get("last_message_id") or ""),
+                        summary_message_id=bd.get("summary_message_id") if isinstance(bd.get("summary_message_id"), str) else None,
+                        preview=str(bd.get("preview") or ""),
+                        extracted_images=int(bd.get("extracted_images") or 0),
+                        op_id=op_id,
+                        source_digest=bd.get("source_digest") if isinstance(bd.get("source_digest"), str) else None,
+                    )
+        return max_round + 1, total, ops
+
+    @staticmethod
+    def _scan_transcript(sandbox: BaseSandbox, archive_dir: str) -> tuple[int, int]:
+        """Scan existing transcript.jsonl boundaries to recover (next_round, total_archived)."""
+        next_round, total, _ = HistoryArchiveWriter._scan_transcript_full(sandbox, archive_dir)
+        return next_round, total
 
     def write_round(
         self,
@@ -477,17 +532,30 @@ class HistoryArchiveWriter:
         run_id: str | None,
         agent_id: str | None,
     ) -> BoundaryRecord | None:
-        """Append one compaction round atomically without rewriting earlier rounds.
+        """Append one compaction round atomically and idempotently.
 
-        Uses a per-path lock + binary append + ``flush()`` + ``os.fsync()`` and
-        verifies file growth and image persistence. Returns ``None`` on failure.
+        Uses a per-path lock + transcript re-scan + op_id idempotency check +
+        binary append + ``flush()`` + ``os.fsync()`` and verifies file growth
+        and image persistence. Raises ``ArchiveError`` on integrity/conflict
+        violations; returns ``None`` on unexpected I/O failure.
         """
         if not removed:
             return None
+        op_id, source_digest = self._compute_op_identity(self._archive_dir, removed)
         try:
             lock = _get_path_lock(self._transcript_path)
             with lock:
-                round_num = self._next_round
+                # Re-scan under lock so separate writer instances never collide on round numbers.
+                round_num, total_archived, committed_ops = self._scan_transcript_full(self._sandbox, self._archive_dir)
+                self._next_round = round_num
+                self._total_archived = total_archived
+
+                existing = committed_ops.get(op_id)
+                if existing is not None:
+                    if existing.source_digest is not None and existing.source_digest != source_digest:
+                        raise ArchiveError(f"Archive op_id conflict for {op_id}: digest mismatch")
+                    logger.info("[HistoryArchiveWriter] Reusing committed archive op_id=%s (round=%d)", op_id, existing.round)
+                    return existing
 
                 # 1. Externalize base64 images before serializing JSONL lines.
                 processed, extracted_images = self._externalize_images(removed)
@@ -510,6 +578,8 @@ class HistoryArchiveWriter:
                     summary_message_id=summary_id,
                     preview=preview,
                     extracted_images=extracted_images,
+                    op_id=op_id,
+                    source_digest=source_digest,
                 )
 
                 # 3. Verify all referenced images exist before writing lines.
@@ -556,6 +626,8 @@ class HistoryArchiveWriter:
                     transcript,
                 )
                 return record
+        except ArchiveError:
+            raise
         except Exception as exc:
             logger.warning("[HistoryArchiveWriter] write_round failed: %s", exc)
             return None

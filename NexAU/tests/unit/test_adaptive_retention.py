@@ -52,7 +52,7 @@ def test_compute_budget_snapshot_provider_vs_estimated():
     assert est.measurement_source == "estimated"
     assert est.prompt_tokens == 60_000
     assert est.safety_margin_tokens == 5_000
-    assert est.usable_input_budget == 91_000
+    assert est.usable_input_budget == 89_000
 
     prov = compute_budget_snapshot(
         effective_context_window=100_000,
@@ -297,9 +297,154 @@ def test_keep_user_rounds_and_adaptive_early_protected_group_scale_cleanly():
     assert old_block.content != "recent tool output"
     assert new_block.content == "recent tool output"
 
-    # 300 groups with group 0 unresolved: O(N) earliest_protected keeps suffix contiguous back to 0.
+    # 300 groups with group 0 unresolved and group 299 ending in an unread tool result.
     groups = [_tool_iter(0, "pending", outcome_unknown=True)] + [_tool_iter(i, "ok " * 20) for i in range(1, 300)]
     plan = plan_adaptive_retention(groups, token_counter=tc, usable_input_budget=10_000, retained_tail_ratio=0.12)
-    assert plan.protected_group_indices == (0,)
+    assert plan.protected_group_indices == (0, 299)
     assert len(plan.groups_to_keep) == 300
     assert plan.groups_to_compress == []
+
+
+def test_budget_snapshot_subtracts_tool_schemas():
+    snap = compute_budget_snapshot(
+        effective_context_window=100_000,
+        reserved_output_tokens=20_000,
+        safety_margin_ratio=0.05,
+        tool_schema_tokens=5_000,
+        estimated_prompt_tokens=40_000,
+    )
+    assert snap.usable_input_budget == 70_000
+    assert snap.tool_schema_tokens == 5_000
+
+
+def test_unread_tool_result_protected_until_consumed():
+    tc = TokenCounter()
+    # Last group ends in TOOL result with no subsequent ASSISTANT message -> unread!
+    unread_groups = [
+        _tool_iter(1, "consumed " * 20),
+        [
+            Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="tc_skill", name="audit_skill_tool", input={})]),
+            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="tc_skill", content="methodology " * 500)]),
+        ],
+    ]
+    plan_unread = plan_adaptive_retention(
+        unread_groups,
+        token_counter=tc,
+        usable_input_budget=2_000,
+        retained_tail_ratio=0.12,
+        allow_compress_consumed_tail=True,
+    )
+    assert 1 in plan_unread.unread_group_indices
+    assert 1 in plan_unread.protected_group_indices
+    assert len(plan_unread.groups_to_keep) >= 1
+
+    # Once a subsequent ASSISTANT message consumes it, allow_compress_consumed_tail=True may compress it.
+    consumed_groups = [
+        _tool_iter(1, "consumed " * 20),
+        [
+            Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="tc_skill", name="audit_skill_tool", input={})]),
+            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="tc_skill", content="methodology " * 500)]),
+            Message(role=Role.ASSISTANT, content=[TextBlock(text="I have read and applied the methodology.")]),
+        ],
+    ]
+    plan_consumed = plan_adaptive_retention(
+        consumed_groups,
+        token_counter=tc,
+        usable_input_budget=2_000,
+        retained_tail_ratio=0.12,
+        allow_compress_consumed_tail=True,
+    )
+    assert plan_consumed.unread_group_indices == ()
+    assert plan_consumed.groups_to_compress == consumed_groups
+
+
+def test_cross_group_orphan_and_duplicate_tool_ids_protected():
+    tc = TokenCounter()
+    groups = [
+        [Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="split_1", name="read_file", input={})])],
+        [Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="split_1", content="res")])],
+        [Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="orphan_1", content="orphan")])],
+        [
+            Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="dup_1", name="read_file", input={})]),
+            Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="dup_1", name="read_file", input={})]),
+            Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="dup_1", content="r")]),
+        ],
+        [Message(role=Role.ASSISTANT, content=[TextBlock(text="done")])],
+    ]
+    plan = plan_adaptive_retention(groups, token_counter=tc, usable_input_budget=10_000, retained_tail_ratio=0.12)
+    assert "orphan_1" in plan.orphan_tool_ids
+    assert "dup_1" in plan.duplicate_tool_ids
+    assert 2 in plan.protected_group_indices
+    assert 3 in plan.protected_group_indices
+    # Cross-group pair (0, 1) must move together (never split across keep/compress).
+    kept_ids = {id(g) for g in plan.groups_to_keep}
+    assert (id(groups[0]) in kept_ids) == (id(groups[1]) in kept_ids)
+
+
+def test_archive_idempotent_retry_concurrent_writers_and_corruption(tmp_path):
+    from pathlib import Path
+
+    from nexau.archs.main_sub.execution.middleware.context_compaction.history_archive import (
+        ArchiveError,
+        HistoryArchiveWriter,
+    )
+
+    arch_dir = tmp_path / "arch"
+    arch_dir.mkdir()
+    sb = LocalSandbox(sandbox_id="sess_idem", work_dir=str(tmp_path / "ws"))
+
+    w1 = HistoryArchiveWriter(sandbox=sb, archive_dir=str(arch_dir))
+    w2 = HistoryArchiveWriter(sandbox=sb, archive_dir=str(arch_dir))
+    m1 = Message(role=Role.USER, id="m_1", content=[TextBlock(text="invoice INV-2026-00157 INR 485,000.00")])
+
+    r1 = w1.write_round(removed=[m1], tokens_before=100, tokens_after=20, trigger_reason="t", strategy_name="S", run_id="r1", agent_id="a1")
+    assert r1 is not None and r1.round == 1 and r1.op_id is not None
+
+    # Retry through a second writer instance must reuse committed op_id without appending duplicate lines.
+    transcript = Path(w1.transcript_path)
+    size_after_first = transcript.stat().st_size
+    r2 = w2.write_round(removed=[m1], tokens_before=100, tokens_after=20, trigger_reason="t", strategy_name="S", run_id="r2", agent_id="a1")
+    assert r2 is not None and r2.round == 1 and r2.op_id == r1.op_id
+    assert transcript.stat().st_size == size_after_first
+
+    # Different message through stale writer w2 must assign round 2 (re-scanned under lock).
+    m2 = Message(role=Role.USER, id="m_2", content=[TextBlock(text="second archived msg")])
+    r3 = w2.write_round(removed=[m2], tokens_before=100, tokens_after=20, trigger_reason="t", strategy_name="S", run_id="r3", agent_id="a1")
+    assert r3 is not None and r3.round == 2
+
+    # Corrupt interior line must raise ArchiveError.
+    corrupt_dir = tmp_path / "corrupt"
+    corrupt_dir.mkdir()
+    (corrupt_dir / "transcript.jsonl").write_text('{bad json\n{"_boundary":{"round":1,"removed_message_count":1}}\n', encoding="utf-8")
+    with pytest.raises(ArchiveError, match="Corrupt interior record"):
+        HistoryArchiveWriter._scan_transcript_full(sb, str(corrupt_dir))
+
+    # Incomplete trailing line logs warning and preserves valid round 1 without raising.
+    tail_dir = tmp_path / "tail_trunc"
+    tail_dir.mkdir()
+    (tail_dir / "transcript.jsonl").write_text('{"_boundary":{"round":1,"removed_message_count":2}}\n{"partial":', encoding="utf-8")
+    nxt, tot, _ = HistoryArchiveWriter._scan_transcript_full(sb, str(tail_dir))
+    assert nxt == 2 and tot == 2
+
+
+def test_namespace_qualified_archive_image_disambiguation(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from nexau.archs.platform import path_helpers
+    from nexau.archs.tool.builtin._sandbox_utils import resolve_path
+
+    brain = tmp_path / "brain" / "sess_ns_img"
+    img_a = brain / ".system_generated" / "nexau_history_archive" / "ns_a" / "images" / "m1-0.png"
+    img_b = brain / ".system_generated" / "nexau_history_archive" / "ns_b" / "images" / "m1-0.png"
+    img_a.parent.mkdir(parents=True)
+    img_b.parent.mkdir(parents=True)
+    img_a.write_bytes(b"BYTES_A")
+    img_b.write_bytes(b"BYTES_B")
+
+    monkeypatch.setattr(path_helpers, "get_session_brain_dir", lambda sid=None, project_id=None: brain)
+    sb = LocalSandbox(sandbox_id="sess_ns_img", work_dir=str(tmp_path / "ws"))
+
+    pa = resolve_path("file:nexau_history_archive/ns_a/images/m1-0.png", sb)
+    pb = resolve_path("file:nexau_history_archive/ns_b/images/m1-0.png", sb)
+    assert Path(pa).read_bytes() == b"BYTES_A"
+    assert Path(pb).read_bytes() == b"BYTES_B"

@@ -1305,8 +1305,9 @@ class ContextCompactionMiddleware(Middleware):
         if not callable(setter):
             return
         reserved_out = 0
-        if self._runtime_llm_config is not None and self._runtime_llm_config.max_tokens:
-            reserved_out = int(self._runtime_llm_config.max_tokens)
+        if self._runtime_llm_config is not None:
+            # Match Executor._calculate_output_budget() default when max_tokens is unset.
+            reserved_out = int(self._runtime_llm_config.max_tokens or 65536)
         tool_tokens = self._estimate_tokens([], tools=tools) if tools else 0
         setter(
             reserved_output_tokens=reserved_out,

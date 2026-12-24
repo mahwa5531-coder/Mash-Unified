@@ -67,14 +67,18 @@ def resolve_path(path: str, sandbox: BaseSandbox) -> str:
                 if upload_fallback.exists():
                     return str(upload_fallback)
                 norm_clean = clean.replace("\\", "/")
-                if norm_clean.startswith("images/"):
-                    archive_root = brain_dir / ".system_generated" / "nexau_history_archive"
-                    if archive_root.is_dir():
-                        for candidate in archive_root.glob(f"*/{norm_clean}"):
-                            if candidate.is_file():
-                                resolved = candidate.resolve()
-                                if resolved.is_relative_to(archive_root.resolve()):
-                                    return str(resolved)
+                archive_root = brain_dir / ".system_generated" / "nexau_history_archive"
+                if norm_clean.startswith("nexau_history_archive/"):
+                    sub = norm_clean[len("nexau_history_archive/") :]
+                    candidate = (archive_root / sub).resolve()
+                    if candidate.is_file() and candidate.is_relative_to(archive_root.resolve()):
+                        return str(candidate)
+                if norm_clean.startswith("images/") and archive_root.is_dir():
+                    for candidate in archive_root.glob(f"*/{norm_clean}"):
+                        if candidate.is_file():
+                            resolved = candidate.resolve()
+                            if resolved.is_relative_to(archive_root.resolve()):
+                                return str(resolved)
         except Exception:
             pass
 
