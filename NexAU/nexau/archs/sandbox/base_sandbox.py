@@ -161,10 +161,8 @@ TRUNCATE_TAIL_CHARS = 5_000
 # Typed Sandbox Configuration
 # =============================================================================
 
-# Default working directory for E2B sandboxes. Matches the home directory of
-# the default "user" account in E2B templates. Every reference to this path
-# should use this constant so there is a single source of truth.
-E2B_DEFAULT_WORK_DIR = "/home/user"
+# Default working directory for base sandbox configs when omitted.
+DEFAULT_WORK_DIR = "/home/user"
 
 
 def _env_float(name: str, default: float) -> float:
@@ -187,7 +185,7 @@ def _env_float(name: str, default: float) -> float:
 class BaseSandboxConfig(BaseModel):
     """Base configuration shared by all sandbox types."""
 
-    work_dir: str = E2B_DEFAULT_WORK_DIR
+    work_dir: str = DEFAULT_WORK_DIR
     envs: dict[str, str] = Field(default_factory=dict)
     status_after_run: Literal["pause", "stop", "none"] = "stop"
     # Smart truncation settings for shell execution output
@@ -1354,5 +1352,4 @@ def extract_dataclass_init_kwargs[T](
 
 SandboxAlias = {
     "local": "LocalSandbox",
-    "e2b": "E2BSandbox",
 }

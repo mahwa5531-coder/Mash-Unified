@@ -14,7 +14,9 @@ Local sandbox implementation using native Python commands.
 
 This is a naive implementation that executes commands directly on the local system
 without any isolation. It is intended for development and testing purposes only.
-For production use, consider using proper sandboxing solutions like E2B or Docker.
+NOTE: LocalSandbox executes commands directly on the host OS and does NOT
+provide OS-level security isolation. Security is enforced via explicit
+human-in-the-loop approval at mutation/execution boundaries.
 """
 
 import glob as glob_module
@@ -1694,13 +1696,11 @@ class LocalSandboxManager(BaseSandboxManager[LocalSandbox]):
         # Create new sandbox
         logger.info(f"Creating new local sandbox with ID: {session_id}")
 
-        # Scaffold brain sandbox directory
+        # Scaffold canonical session brain directories
         from nexau.archs.platform.path_helpers import get_brain_dir
         brain_dir = get_brain_dir(session_id)
         brain_dir.mkdir(parents=True, exist_ok=True)
-        (brain_dir / ".system_generated" / "logs").mkdir(parents=True, exist_ok=True)
         (brain_dir / ".system_generated" / "tasks").mkdir(parents=True, exist_ok=True)
-        (brain_dir / ".system_generated" / "messages").mkdir(parents=True, exist_ok=True)
         (brain_dir / ".system_generated" / "nexau_tool_outputs").mkdir(parents=True, exist_ok=True)
         (brain_dir / ".user_uploaded").mkdir(parents=True, exist_ok=True)
         (brain_dir / "media").mkdir(parents=True, exist_ok=True)

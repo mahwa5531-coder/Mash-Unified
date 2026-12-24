@@ -257,7 +257,6 @@ def scaffold_session_storage(session_id: str, project_id: str | None = None) -> 
       └── cache/
     """
     brain_dir = get_session_brain_dir(session_id, project_id)
-    (brain_dir / ".system_generated" / "logs").mkdir(parents=True, exist_ok=True)
     (brain_dir / ".system_generated" / "tasks").mkdir(parents=True, exist_ok=True)
     (brain_dir / ".user_uploaded").mkdir(parents=True, exist_ok=True)
     (brain_dir / "working_papers").mkdir(parents=True, exist_ok=True)

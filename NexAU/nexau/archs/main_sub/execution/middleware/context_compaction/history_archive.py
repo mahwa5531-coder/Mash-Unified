@@ -4,29 +4,21 @@
 # You may obtain a copy of the License at
 # http://www.apache.org/licenses/LICENSE-2.0
 # Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS
+# distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""History archive writer for context compaction.
+"""Durable local history archive writer for context compaction.
 
-RFC-0021: context compaction sandbox
+Compacted or modified pre-compaction messages plus a boundary marker are
+appended to:
 
-"" +  boundary  append
-``transcript.jsonl``. Agent  ``read_file`` / ``search_file_content`` .
+    <session-brain>/.system_generated/nexau_history_archive/<namespace>/transcript.jsonl
 
-:
-
-- ** append-only**: ``{sandbox_tmp}/.nexau_history_archive/<namespace>/transcript.jsonl``
-- ****, type:
-    -  ``Message`` ( id/role/content/...)
-    - boundary : ``{"_boundary": {round, compacted_at, ...}}``
-- **Resume**:  transcript  boundary round,  = max+1
-- **exception**: sandbox  / failure, exception (failure)
-
-: agent  ``search_file_content`` grep transcript.jsonl
-,  round ; append-only .
+Externalized base64 images are stored under ``images/`` inside the same
+archive directory so the agent can recall both text and visual evidence
+using its standard file tools across desktop application restarts.
 """
 
 from __future__ import annotations
@@ -35,23 +27,23 @@ import base64 as _b64
 import hashlib
 import json
 import logging
+import os
 import re
+import shutil
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
+from nexau.archs.platform.path_helpers import get_session_brain_dir
 from nexau.archs.sandbox.base_sandbox import BaseSandbox, SandboxStatus
 from nexau.core.messages import ImageBlock, Message, Role, TextBlock, ToolResultBlock
 
 logger = logging.getLogger(__name__)
 
-ARCHIVE_SUBDIR = ".nexau_history_archive"
-"""sandbox  (RFC-0021).
-
- config:  ``"../foo"`` class,
-defaultvalue,  use case .
-"""
-
+ARCHIVE_SUBDIR = "nexau_history_archive"
+LEGACY_ARCHIVE_SUBDIR = ".nexau_history_archive"
 TRANSCRIPT_FILENAME = "transcript.jsonl"
 IMAGES_SUBDIR = "images"
 ARCHIVED_IMAGE_URL_PREFIX = "file:"
@@ -59,7 +51,9 @@ BOUNDARY_KEY = "_boundary"
 PREVIEW_MAX_CHARS = 300
 _SAFE_ARCHIVE_COMPONENT_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
-# mime → ; .bin
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[str, threading.Lock] = {}
+
 _MIME_EXT: dict[str, str] = {
     "image/jpeg": "jpg",
     "image/jpg": "jpg",
@@ -70,6 +64,20 @@ _MIME_EXT: dict[str, str] = {
     "image/bmp": "bmp",
     "image/tiff": "tiff",
 }
+
+
+class ArchiveError(RuntimeError):
+    """Raised when a required durable archive operation fails."""
+
+
+def _get_path_lock(path_str: str) -> threading.Lock:
+    key = str(Path(path_str).resolve())
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PATH_LOCKS[key] = lock
+        return lock
 
 
 def _ext_from_mime(mime: str) -> str:
@@ -85,12 +93,7 @@ def _safe_archive_component(value: Any) -> str:
 
 
 def _archive_namespace(*, agent_state: Any, sandbox: BaseSandbox) -> str:
-    """Build a stable per-agent namespace for temp history archives.
-
-    ``sandbox_id`` is often absent for local sandboxes, and multiple agents may
-    share the same work_dir, so the namespace combines a readable label with a
-    short hash of the sandbox/agent identity.
-    """
+    """Build a stable per-agent namespace for compaction history archives."""
     agent_id = agent_state.agent_id if hasattr(agent_state, "agent_id") else None
     sandbox_id = sandbox.sandbox_id
     work_dir = str(sandbox.work_dir) if sandbox.work_dir else ""
@@ -114,10 +117,188 @@ def _archive_namespace(*, agent_state: Any, sandbox: BaseSandbox) -> str:
     return f"{label}-{digest}"
 
 
+def _resolve_session_id(*, agent_state: Any, sandbox: BaseSandbox) -> str | None:
+    """Resolve explicit session identity without guessing from work_dir."""
+    candidates: list[Any] = [getattr(agent_state, "session_id", None)]
+    global_storage = getattr(agent_state, "global_storage", None)
+    if global_storage is not None and hasattr(global_storage, "get"):
+        try:
+            candidates.append(global_storage.get("session_id"))
+        except Exception:
+            pass
+    ctx = getattr(agent_state, "context", None)
+    if ctx is not None:
+        candidates.append(getattr(ctx, "session_id", None))
+    candidates.append(getattr(sandbox, "sandbox_id", None))
+
+    for cand in candidates:
+        if isinstance(cand, str) and cand.strip():
+            return cand.strip()
+    return None
+
+
+def _is_within(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _extract_image_refs_from_line(line: str) -> list[str]:
+    """Extract relative ``images/...`` paths referenced by a JSONL line."""
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return []
+    refs: list[str] = []
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, dict):
+            url = node.get("url")
+            if isinstance(url, str) and url.startswith(f"{ARCHIVED_IMAGE_URL_PREFIX}{IMAGES_SUBDIR}/"):
+                refs.append(url[len(ARCHIVED_IMAGE_URL_PREFIX) :])
+            for v in node.values():
+                _walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(obj)
+    return refs
+
+
+def migrate_legacy_temp_archive(
+    *,
+    legacy_dir: Path,
+    dest_dir: Path,
+) -> dict[str, Any]:
+    """Idempotently migrate a legacy temp-dir archive into the session brain.
+
+    - Never deletes the legacy source directory.
+    - Never blindly overwrites existing destination records.
+    - Reconciles unique valid JSONL lines when both locations contain data.
+    - Verifies every migrated JSONL line and referenced image exists.
+    """
+    result: dict[str, Any] = {
+        "status": "noop",
+        "migrated_lines": 0,
+        "migrated_images": 0,
+        "conflicts": 0,
+    }
+    legacy_transcript = legacy_dir / TRANSCRIPT_FILENAME
+    dest_transcript = dest_dir / TRANSCRIPT_FILENAME
+
+    if not legacy_transcript.is_file():
+        return result
+
+    try:
+        raw_legacy = legacy_transcript.read_text(encoding="utf-8")
+    except Exception as exc:
+        raise ArchiveError(f"Failed to read legacy archive {legacy_transcript}: {exc}") from exc
+
+    legacy_lines: list[str] = []
+    corrupt_lines = 0
+    for raw_line in raw_legacy.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            json.loads(line)
+            legacy_lines.append(line)
+        except json.JSONDecodeError:
+            corrupt_lines += 1
+
+    if corrupt_lines:
+        result["conflicts"] += corrupt_lines
+        logger.warning(
+            "[HistoryArchiveWriter] Legacy archive %s has %d corrupt/partial line(s); preserving valid records only.",
+            legacy_transcript,
+            corrupt_lines,
+        )
+
+    dest_lines: list[str] = []
+    if dest_transcript.is_file():
+        raw_dest = dest_transcript.read_text(encoding="utf-8")
+        for raw_line in raw_dest.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                json.loads(line)
+                dest_lines.append(line)
+            except json.JSONDecodeError:
+                result["conflicts"] += 1
+
+    dest_set = set(dest_lines)
+    missing_from_dest = [ln for ln in legacy_lines if ln not in dest_set]
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    # Copy any missing images before appending/writing transcript lines.
+    legacy_images = legacy_dir / IMAGES_SUBDIR
+    if legacy_images.is_dir():
+        dest_images = dest_dir / IMAGES_SUBDIR
+        dest_images.mkdir(parents=True, exist_ok=True)
+        for src_img in legacy_images.iterdir():
+            if not src_img.is_file():
+                continue
+            dst_img = dest_images / src_img.name
+            if not dst_img.exists():
+                tmp_img = dst_img.with_name(f".{dst_img.name}.tmp_{os.getpid()}")
+                shutil.copy2(src_img, tmp_img)
+                os.replace(tmp_img, dst_img)
+                result["migrated_images"] += 1
+
+    # Verify referenced images exist before finalizing transcript migration.
+    for line in missing_from_dest:
+        for rel in _extract_image_refs_from_line(line):
+            img_path = dest_dir / rel
+            if not img_path.is_file():
+                raise ArchiveError(f"Legacy archive migration missing referenced image: {img_path}")
+
+    if not missing_from_dest:
+        result["status"] = "already_synced"
+        return result
+
+    lock = _get_path_lock(str(dest_transcript))
+    with lock:
+        combined = dest_lines + missing_from_dest
+        payload = "\n".join(combined) + "\n"
+        tmp_path = dest_transcript.with_name(f".{dest_transcript.name}.tmp_{os.getpid()}")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, dest_transcript)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+    # Verify written transcript is readable and contains all valid JSONL lines.
+    verified_lines = [ln for ln in dest_transcript.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    for ln in verified_lines:
+        json.loads(ln)
+
+    result["status"] = "reconciled" if dest_lines else "migrated"
+    result["migrated_lines"] = len(missing_from_dest)
+    logger.info(
+        "[HistoryArchiveWriter] Legacy archive %s: %d lines, %d images (%s -> %s)",
+        result["status"],
+        result["migrated_lines"],
+        result["migrated_images"],
+        legacy_dir,
+        dest_dir,
+    )
+    return result
+
+
 @dataclass(frozen=True)
 class BoundaryRecord:
-    """RFC-0021:  boundary ,  transcript.jsonl
-    ``{"_boundary": {...}}`` 。"""
+    """Boundary marker appended at the end of each compaction archive round."""
 
     round: int
     compacted_at: str
@@ -156,11 +337,7 @@ class BoundaryRecord:
 
 
 class HistoryArchiveWriter:
-    """RFC-0021:  + boundary append  sandbox
-    transcript.jsonl.
-
-     sandbox  IO,  LocalSandbox / E2BSandbox .
-    """
+    """Append-only durable compaction history archive stored in the session brain."""
 
     def __init__(
         self,
@@ -181,15 +358,12 @@ class HistoryArchiveWriter:
         cls,
         *,
         agent_state: Any,
+        strict: bool = False,
     ) -> HistoryArchiveWriter | None:
-        """ agent_state  writer; sandbox  None.
+        """Build a durable archive writer anchored inside the canonical session brain.
 
-         sandbox  ``ARCHIVE_SUBDIR``
-        (``.nexau_history_archive``),  config - ;
-        defaultvalue.
-
-        try :  sandbox  (get_sandbox / get_temp_dir / create_directory),
-        "sandbox "" bug". ``_scan_transcript``  try, .
+        When ``strict=True``, raises ``ArchiveError`` instead of returning ``None``
+        if a sandbox is attached but durable archive setup/migration fails.
         """
         if agent_state is None:
             return None
@@ -203,17 +377,42 @@ class HistoryArchiveWriter:
             if not isinstance(sandbox, BaseSandbox):
                 logger.debug("[HistoryArchiveWriter] Sandbox unavailable; skip archiving.")
                 return None
-            temp_dir = str(sandbox.get_temp_dir())
-            if not temp_dir:
-                logger.debug("[HistoryArchiveWriter] Empty sandbox temp_dir; skip archiving.")
+
+            session_id = _resolve_session_id(agent_state=agent_state, sandbox=sandbox)
+            if not session_id:
+                msg = "Cannot initialize durable history archive: missing stable session_id (refusing OS temp fallback)."
+                if strict:
+                    raise ArchiveError(msg)
+                logger.warning("[HistoryArchiveWriter] %s", msg)
                 return None
-            archive_dir = sandbox.join_path(
-                temp_dir,
-                ARCHIVE_SUBDIR,
-                _archive_namespace(agent_state=agent_state, sandbox=sandbox),
-            )
-            sandbox.create_directory(archive_dir, parents=True)
+
+            namespace = _archive_namespace(agent_state=agent_state, sandbox=sandbox)
+            brain_root = get_session_brain_dir(session_id).resolve()
+            dest_path = (brain_root / ".system_generated" / ARCHIVE_SUBDIR / namespace).resolve()
+            if not _is_within(dest_path, brain_root):
+                raise ArchiveError(f"Resolved archive path {dest_path} escapes session brain {brain_root}")
+
+            dest_path.mkdir(parents=True, exist_ok=True)
+            archive_dir = str(dest_path)
+
+            # Idempotent migration from legacy OS-temp archive if present.
+            try:
+                temp_dir = str(sandbox.get_temp_dir() or "")
+                if temp_dir:
+                    legacy_path = Path(temp_dir) / LEGACY_ARCHIVE_SUBDIR / namespace
+                    if legacy_path.is_dir() and legacy_path.resolve() != dest_path:
+                        migrate_legacy_temp_archive(legacy_dir=legacy_path, dest_dir=dest_path)
+            except ArchiveError:
+                raise
+            except Exception as mig_exc:
+                logger.warning("[HistoryArchiveWriter] Legacy archive check failed: %s", mig_exc)
+                if strict:
+                    raise ArchiveError(f"Legacy archive migration failed: {mig_exc}") from mig_exc
+        except ArchiveError:
+            raise
         except Exception as exc:
+            if strict:
+                raise ArchiveError(f"Archive sandbox setup failed: {exc}") from exc
             logger.warning("[HistoryArchiveWriter] sandbox setup failed: %s", exc)
             return None
 
@@ -233,7 +432,7 @@ class HistoryArchiveWriter:
 
     @staticmethod
     def _scan_transcript(sandbox: BaseSandbox, archive_dir: str) -> tuple[int, int]:
-        """ transcript.jsonl,  (next_round, total_archived)。"""
+        """Scan existing transcript.jsonl boundaries to recover (next_round, total_archived)."""
         path = sandbox.join_path(archive_dir, TRANSCRIPT_FILENAME)
         try:
             if not sandbox.file_exists(path):
@@ -279,78 +478,84 @@ class HistoryArchiveWriter:
         run_id: str | None,
         agent_id: str | None,
     ) -> BoundaryRecord | None:
-        """:  removed  + boundary  append  transcript.jsonl.
+        """Append one compaction round atomically without rewriting earlier rounds.
 
-        base64 ImageBlock  ``images/{msg_id}-{idx}.{ext}`` ,
-        transcript.jsonl  ``url=file:images/...``  ( transcript ).
-        URL ImageBlock .
-
-        failure None, exception  --  failure.
+        Uses a per-path lock + binary append + ``flush()`` + ``os.fsync()`` and
+        verifies file growth and image persistence. Returns ``None`` on failure.
         """
         if not removed:
             return None
         try:
-            round_num = self._next_round
+            lock = _get_path_lock(self._transcript_path)
+            with lock:
+                round_num = self._next_round
 
-            # 1. base64: removed messages, dump
-            processed, extracted_images = self._externalize_images(removed)
+                # 1. Externalize base64 images before serializing JSONL lines.
+                processed, extracted_images = self._externalize_images(removed)
 
-            # 2. boundary record
-            preview = self._build_preview(removed)
-            summary_id = self._find_summary_id(removed)
-            record = BoundaryRecord(
-                round=round_num,
-                compacted_at=datetime.now(UTC).isoformat(),
-                agent_id=agent_id,
-                run_id=run_id,
-                trigger_reason=trigger_reason,
-                strategy=strategy_name,
-                tokens_before=tokens_before,
-                tokens_after=tokens_after,
-                removed_message_count=len(removed),
-                first_message_id=str(removed[0].id),
-                last_message_id=str(removed[-1].id),
-                summary_message_id=summary_id,
-                preview=preview,
-                extracted_images=extracted_images,
-            )
+                # 2. Build boundary record.
+                preview = self._build_preview(removed)
+                summary_id = self._find_summary_id(removed)
+                record = BoundaryRecord(
+                    round=round_num,
+                    compacted_at=datetime.now(UTC).isoformat(),
+                    agent_id=agent_id,
+                    run_id=run_id,
+                    trigger_reason=trigger_reason,
+                    strategy=strategy_name,
+                    tokens_before=tokens_before,
+                    tokens_after=tokens_after,
+                    removed_message_count=len(removed),
+                    first_message_id=str(removed[0].id),
+                    last_message_id=str(removed[-1].id),
+                    summary_message_id=summary_id,
+                    preview=preview,
+                    extracted_images=extracted_images,
+                )
 
-            # 3.: removed messages + boundary
-            new_lines: list[str] = [m.model_dump_json() for m in processed]
-            new_lines.append(json.dumps(record.to_line_dict(), ensure_ascii=False))
-            new_content = "\n".join(new_lines) + "\n"
+                # 3. Verify all referenced images exist before writing lines.
+                new_lines: list[str] = [m.model_dump_json() for m in processed]
+                new_lines.append(json.dumps(record.to_line_dict(), ensure_ascii=False))
+                archive_root = Path(self._archive_dir)
+                for ln in new_lines:
+                    for rel in _extract_image_refs_from_line(ln):
+                        if not (archive_root / rel).is_file():
+                            raise ArchiveError(f"Externalized image missing on disk: {archive_root / rel}")
 
-            # 3. read+rewrite append (sandbox API append, )
-            existing = ""
-            try:
-                if self._sandbox.file_exists(self._transcript_path):
-                    res = self._sandbox.read_file(
-                        self._transcript_path,
-                        encoding="utf-8",
-                        binary=False,
+                # 4. True append-only write (never reads/rewrites full history).
+                transcript = Path(self._transcript_path)
+                transcript.parent.mkdir(parents=True, exist_ok=True)
+                prefix = b""
+                prev_size = 0
+                if transcript.exists():
+                    prev_size = transcript.stat().st_size
+                    if prev_size > 0:
+                        with open(transcript, "rb") as rf:
+                            rf.seek(-1, os.SEEK_END)
+                            if rf.read(1) != b"\n":
+                                prefix = b"\n"
+
+                encoded = prefix + ("\n".join(new_lines) + "\n").encode("utf-8")
+                with open(transcript, "ab") as af:
+                    written = af.write(encoded)
+                    af.flush()
+                    os.fsync(af.fileno())
+
+                after_size = transcript.stat().st_size
+                if written != len(encoded) or after_size < prev_size + len(encoded):
+                    raise ArchiveError(
+                        f"Archive append verification failed: prev={prev_size}, wrote={written}, expected={len(encoded)}, after={after_size}"
                     )
-                    if res.status == SandboxStatus.SUCCESS and isinstance(res.content, str):
-                        existing = res.content
-                        if existing and not existing.endswith("\n"):
-                            existing += "\n"
-            except Exception as exc:
-                logger.warning("[HistoryArchiveWriter] read transcript failed: %s", exc)
 
-            self._sandbox.write_file(
-                self._transcript_path,
-                existing + new_content,
-                create_directories=True,
-            )
-
-            self._next_round = round_num + 1
-            self._total_archived += len(removed)
-            logger.info(
-                "[HistoryArchiveWriter] Round %d archived: %d messages -> %s",
-                round_num,
-                len(removed),
-                TRANSCRIPT_FILENAME,
-            )
-            return record
+                self._next_round = round_num + 1
+                self._total_archived += len(removed)
+                logger.info(
+                    "[HistoryArchiveWriter] Round %d archived: %d messages -> %s",
+                    round_num,
+                    len(removed),
+                    transcript,
+                )
+                return record
         except Exception as exc:
             logger.warning("[HistoryArchiveWriter] write_round failed: %s", exc)
             return None
@@ -376,18 +581,7 @@ class HistoryArchiveWriter:
         return self._total_archived
 
     def _externalize_images(self, removed: list[Message]) -> tuple[list[Message], int]:
-        """ base64 ImageBlock  ``images/{msg_id}-{path}.{ext}`` ,
-         (list, ).
-
-        :
-        - **** ImageBlock (USER / ASSISTANT )
-        - **** ImageBlock  ``ToolResultBlock.content``  (multimodal )
-
-        -  ``ImageBlock.base64`` ; URL-only
-        - failure ( / decode error)  block  ()
-        -  messages ( ``model_copy(update=...)`` );
-          active context , value
-        """
+        """Extract base64 ImageBlocks into ``images/{msg_id}-{path}.{ext}``."""
 
         def _has_b64_image(block: Any) -> bool:
             if isinstance(block, ImageBlock) and block.base64:
@@ -404,41 +598,33 @@ class HistoryArchiveWriter:
         try:
             self._sandbox.create_directory(images_dir_abs, parents=True)
         except Exception as exc:
-            logger.warning("[HistoryArchiveWriter] cannot create images dir: %s", exc)
-            return removed, 0
+            raise ArchiveError(f"Cannot create archive images dir {images_dir_abs}: {exc}") from exc
 
-        # nested function, mypy nonlocal
         extracted = 0
 
         def _externalize_one(msg_id: str, path_label: str, img: ImageBlock) -> ImageBlock:
-            """ block; failure。"""
             nonlocal extracted
             ext = _ext_from_mime(img.mime_type)
             rel = f"{IMAGES_SUBDIR}/{msg_id}-{path_label}.{ext}"
             abs_path = self._sandbox.join_path(self._archive_dir, rel)
-            try:
-                img_bytes = _b64.b64decode(img.base64 or "")
-                self._sandbox.write_file(
-                    abs_path,
-                    img_bytes,
-                    binary=True,
-                    create_directories=True,
-                )
-                extracted += 1
-                return img.model_copy(
-                    update={
-                        "base64": None,
-                        "url": f"{ARCHIVED_IMAGE_URL_PREFIX}{rel}",
-                    }
-                )
-            except Exception as exc:
-                logger.warning(
-                    "[HistoryArchiveWriter] failed to externalize image (msg=%s, path=%s): %s",
-                    msg_id,
-                    path_label,
-                    exc,
-                )
-                return img  # fallback:  block
+            img_bytes = _b64.b64decode(img.base64 or "")
+            res = self._sandbox.write_file(
+                abs_path,
+                img_bytes,
+                binary=True,
+                create_directories=True,
+            )
+            if hasattr(res, "status") and res.status != SandboxStatus.SUCCESS:
+                raise ArchiveError(f"Failed writing archived image {abs_path}: {res.error}")
+            if not Path(abs_path).is_file():
+                raise ArchiveError(f"Archived image verification failed: {abs_path}")
+            extracted += 1
+            return img.model_copy(
+                update={
+                    "base64": None,
+                    "url": f"{ARCHIVED_IMAGE_URL_PREFIX}{rel}",
+                }
+            )
 
         result: list[Message] = []
         for msg in removed:
@@ -446,7 +632,6 @@ class HistoryArchiveWriter:
                 result.append(msg)
                 continue
 
-            # block; block - message .
             new_content: list[Any] = []
             for idx, block in enumerate(msg.content):
                 if isinstance(block, ImageBlock) and block.base64:
@@ -456,7 +641,6 @@ class HistoryArchiveWriter:
                     and isinstance(block.content, list)
                     and any(isinstance(c, ImageBlock) and c.base64 for c in block.content)
                 ):
-                    # tool result ImageBlock
                     new_inner: list[Any] = []
                     for jdx, inner in enumerate(block.content):
                         if isinstance(inner, ImageBlock) and inner.base64:
@@ -467,14 +651,11 @@ class HistoryArchiveWriter:
                 else:
                     new_content.append(block)
 
-            # message (Pydantic update= instance
-            # - deep=True, message )
             result.append(msg.model_copy(update={"content": new_content}))
         return result, extracted
 
     @staticmethod
     def _build_preview(removed: list[Message]) -> str:
-        """ system/framework  preview。"""
         for msg in removed:
             if msg.role in (Role.SYSTEM, Role.FRAMEWORK):
                 continue
@@ -485,7 +666,6 @@ class HistoryArchiveWriter:
 
     @staticmethod
     def _find_summary_id(removed: list[Message]) -> str | None:
-        """package summary ,  id。"""
         for msg in removed:
             md = msg.metadata or {}
             if md.get("isSummary") is True or md.get("is_compacted") is True:
@@ -494,7 +674,6 @@ class HistoryArchiveWriter:
 
 
 def _extract_text_for_preview(msg: Message) -> str:
-    """ Message  preview。"""
     parts: list[str] = []
     for block in msg.content:
         if isinstance(block, TextBlock):
@@ -513,14 +692,7 @@ def build_archive_hint(
     archive_dir: str,
     transcript_path: str,
 ) -> str:
-    """RFC-0021:  ().
-
-     agent  transcript.jsonl,  search_file_content / read_file .
-     writer  sandbox  transcript .
-
-    ** hint **  --  .  TextBlock
-,  ``\\n\\n`` ;, .
-    """
+    """Build the model-facing recall hint pointing at the durable archive."""
     return (
         f"📁 [Archive] {total_archived} earlier message(s) archived across "
         f"{total_rounds} compaction round(s) (latest: round {latest_round}).\n"

@@ -319,53 +319,6 @@ class AgentRunActionService:
         )
         try:
             res = await self._engine.create(record)
-            # Dual-write to physical transcript.jsonl for agent self-inspection
-            try:
-                import json as _json
-
-                from nexau.archs.platform.path_helpers import get_session_brain_dir
-                brain_dir = get_session_brain_dir(key.session_id, None)
-                logs_dir = brain_dir / ".system_generated" / "logs"
-                logs_dir.mkdir(parents=True, exist_ok=True)
-
-                t_file = logs_dir / "transcript.jsonl"
-                t_full_file = logs_dir / "transcript_full.jsonl"
-
-                if record.append_messages:
-                    with open(t_full_file, "a", encoding="utf-8") as f_full, open(t_file, "a", encoding="utf-8") as f_compact:
-                        for msg in record.append_messages:
-                            if isinstance(msg, dict):
-                                role_val = msg.get("role")
-                                content_val = msg.get("content")
-                                tc_val = msg.get("tool_calls")
-                            else:
-                                role_attr = getattr(msg, "role", None)
-                                role_val = role_attr.value if hasattr(role_attr, "value") else str(role_attr) if role_attr else None
-                                cnt_attr = getattr(msg, "content", None)
-                                if isinstance(cnt_attr, list):
-                                    content_val = [b.model_dump() if hasattr(b, "model_dump") else str(b) for b in cnt_attr]
-                                else:
-                                    content_val = str(cnt_attr or "")
-                                tc_val = getattr(msg, "tool_calls", None)
-
-                            step_obj = {
-                                "action_id": record.action_id,
-                                "run_id": record.run_id,
-                                "agent_name": record.agent_name,
-                                "role": role_val,
-                                "content": content_val,
-                                "tool_calls": tc_val,
-                                "created_at": record.created_at.isoformat() if record.created_at else None,
-                            }
-                            f_full.write(_json.dumps(step_obj) + "\n")
-
-                            compact_step = dict(step_obj)
-                            if isinstance(compact_step.get("content"), str) and len(compact_step["content"]) > 1500:
-                                compact_step["content"] = compact_step["content"][:1500] + "... [TRUNCATED]"
-                                compact_step["is_truncated"] = True
-                            f_compact.write(_json.dumps(compact_step) + "\n")
-            except Exception as ex:
-                logger.debug("Dual-write transcript error: %s", ex)
             return res
         except IntegrityError:
             # Idempotent collapse: a row with the same idempotency_key already

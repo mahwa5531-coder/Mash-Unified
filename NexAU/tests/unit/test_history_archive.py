@@ -47,6 +47,22 @@ class _TestLocalSandbox(LocalSandbox):
         return self._test_temp_dir
 
 
+@pytest.fixture(autouse=True)
+def isolate_brain_dir(tmp_path, monkeypatch):
+    """Ensure archive tests never write into the host user's real session brain."""
+    import nexau.archs.main_sub.execution.middleware.context_compaction.history_archive as ha_mod
+
+    brain_base = tmp_path / "brain"
+
+    def _fake_brain(session_id: str | None = None, project_id: str | None = None) -> Path:
+        p = brain_base / (session_id or "default")
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    monkeypatch.setattr(ha_mod, "get_session_brain_dir", _fake_brain)
+    return brain_base
+
+
 @pytest.fixture
 def sandbox(temp_workdir, temp_sandbox_tmp):
     sandbox = _TestLocalSandbox(sandbox_id="test", work_dir=temp_workdir)
@@ -128,13 +144,14 @@ class TestFromSandbox:
         agent_state = _FakeAgentState(sandbox=None)
         assert HistoryArchiveWriter.from_sandbox(agent_state=agent_state) is None
 
-    def test_creates_archive_dir(self, temp_workdir, sandbox):
+    def test_creates_archive_dir(self, temp_workdir, sandbox, isolate_brain_dir):
         agent_state = _FakeAgentState(sandbox=sandbox)
         writer = HistoryArchiveWriter.from_sandbox(agent_state=agent_state)
         assert writer is not None
         archive_dir = _archive_path(writer)
         assert archive_dir.is_dir()
-        assert archive_dir.is_relative_to(Path(sandbox.get_temp_dir()))
+        assert archive_dir.is_relative_to(isolate_brain_dir / "test" / ".system_generated" / ARCHIVE_SUBDIR)
+        assert not archive_dir.is_relative_to(Path(sandbox.get_temp_dir()))
         assert not Path(temp_workdir, ARCHIVE_SUBDIR).exists()
         assert writer.total_rounds == 0
         assert writer.total_archived == 0
@@ -529,7 +546,7 @@ class TestMiddlewareArchiveIntegration:
         # Hint appended to summary message
         summary_after = next(m for m in result if (m.metadata or {}).get("isSummary") is True)
         all_text = " ".join(b.text for b in summary_after.content if isinstance(b, TextBlock))
-        assert ".nexau_history_archive" in all_text
+        assert ARCHIVE_SUBDIR in all_text
         assert TRANSCRIPT_FILENAME in all_text
         assert str(arch_dir) in all_text
         assert not Path(temp_workdir, ARCHIVE_SUBDIR).exists()
@@ -591,7 +608,7 @@ class TestMiddlewareArchiveIntegration:
         last = result[-1]
         assert last.role == Role.FRAMEWORK
         text = last.content[0].text  # type: ignore[union-attr]
-        assert ".nexau_history_archive" in text
+        assert ARCHIVE_SUBDIR in text
         assert TRANSCRIPT_FILENAME in text
         writer = archive_middleware._archive_writer
         assert writer is not None
@@ -975,3 +992,109 @@ class TestImageBlockRoundTrip:
         # 原 ImageBlock 仍带完整 base64 (没被改掉)
         assert original_img.base64 == b64_str
         assert original_img.url is None
+
+
+# ---------------------------------------------------------------------------
+# Durable brain path, migration, payload diff, fail-closed, and E2B removal
+# ---------------------------------------------------------------------------
+
+
+class TestDurableArchiveAndIntegrity:
+    def test_missing_session_id_refuses_os_temp_fallback(self, temp_workdir, temp_sandbox_tmp):
+        from nexau.archs.main_sub.execution.middleware.context_compaction.history_archive import ArchiveError
+
+        sb = _TestLocalSandbox(sandbox_id="", work_dir=temp_workdir)
+        sb._test_temp_dir = temp_sandbox_tmp
+        state = _FakeAgentState(sandbox=sb)
+        assert HistoryArchiveWriter.from_sandbox(agent_state=state, strict=False) is None
+        with pytest.raises(ArchiveError, match="missing stable session_id"):
+            HistoryArchiveWriter.from_sandbox(agent_state=state, strict=True)
+
+    def test_legacy_temp_migration_is_idempotent_and_preserves_source(self, tmp_path):
+        from nexau.archs.main_sub.execution.middleware.context_compaction.history_archive import (
+            ArchiveError,
+            migrate_legacy_temp_archive,
+        )
+
+        legacy = tmp_path / "legacy"
+        dest = tmp_path / "dest"
+        (legacy / IMAGES_SUBDIR).mkdir(parents=True)
+        img_file = legacy / IMAGES_SUBDIR / "m1-0.png"
+        img_file.write_bytes(b"PNGDATA")
+        line1 = json.dumps({"id": "m1", "role": "user", "content": [{"type": "image", "url": "file:images/m1-0.png"}]})
+        line2 = json.dumps({"id": "m2", "role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+        (legacy / TRANSCRIPT_FILENAME).write_text(f"{line1}\n{line2}\n{{corrupt_tail", encoding="utf-8")
+
+        r1 = migrate_legacy_temp_archive(legacy_dir=legacy, dest_dir=dest)
+        assert r1["status"] == "migrated"
+        assert r1["migrated_lines"] == 2
+        assert r1["migrated_images"] == 1
+        assert r1["conflicts"] == 1
+        assert (dest / IMAGES_SUBDIR / "m1-0.png").read_bytes() == b"PNGDATA"
+        assert (legacy / TRANSCRIPT_FILENAME).is_file()
+
+        r2 = migrate_legacy_temp_archive(legacy_dir=legacy, dest_dir=dest)
+        assert r2["status"] == "already_synced"
+        assert r2["migrated_lines"] == 0
+
+        legacy_bad = tmp_path / "legacy_bad"
+        legacy_bad.mkdir()
+        (legacy_bad / TRANSCRIPT_FILENAME).write_text(line1 + "\n", encoding="utf-8")
+        with pytest.raises(ArchiveError, match="missing referenced image"):
+            migrate_legacy_temp_archive(legacy_dir=legacy_bad, dest_dir=tmp_path / "dest_bad")
+
+    def test_same_id_modified_message_is_archived_and_unchanged_skipped(self, archive_middleware):
+        m_same = Message(role=Role.USER, id="id_same", content=[TextBlock(text="original")])
+        m_keep = Message(role=Role.ASSISTANT, id="id_keep", content=[TextBlock(text="unchanged")])
+        m_modified = Message(role=Role.USER, id="id_same", content=[TextBlock(text="modified")])
+
+        selected = archive_middleware._select_messages_to_archive([m_same, m_keep], [m_modified, m_keep])
+        assert len(selected) == 1
+        assert selected[0].id == "id_same"
+        assert selected[0].content[0].text == "original"
+
+    def test_append_repairs_missing_trailing_newline(self, sandbox):
+        state = _FakeAgentState(sandbox=sandbox)
+        writer = HistoryArchiveWriter.from_sandbox(agent_state=state)
+        assert writer is not None
+        transcript = Path(writer.transcript_path)
+        transcript.write_text('{"id":"prior","role":"user","content":[]}', encoding="utf-8")
+
+        rec = writer.write_round(
+            removed=[_msg(Role.USER, "after_repair")],
+            tokens_before=100, tokens_after=20,
+            trigger_reason="test", strategy_name="S", run_id="r1", agent_id="a1",
+        )
+        assert rec is not None
+        lines = [ln for ln in transcript.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        assert len(lines) == 3
+        for ln in lines:
+            json.loads(ln)
+
+    def test_fail_closed_when_archive_write_fails(self, sandbox, archive_middleware, monkeypatch):
+        from nexau.archs.main_sub.execution.middleware.context_compaction.history_archive import ArchiveError
+
+        state = _FakeAgentState(sandbox=sandbox)
+        writer = HistoryArchiveWriter.from_sandbox(agent_state=state)
+        assert writer is not None
+        archive_middleware._archive_writer = writer
+        monkeypatch.setattr(writer, "write_round", lambda **_: None)
+
+        with pytest.raises(ArchiveError, match="write_round\\(\\) failed"):
+            archive_middleware._maybe_archive_compaction(
+                agent_state=state,
+                messages_before=[_msg(Role.USER, "old"), _msg(Role.ASSISTANT, "keep")],
+                messages_after=[_msg(Role.ASSISTANT, "keep")],
+                tokens_before=200, tokens_after=50,
+                trigger_reason="test", strategy_name="S",
+            )
+
+    def test_e2b_sandbox_config_rejected_and_local_defaulted(self):
+        from pydantic import ValidationError
+        from nexau.archs.sandbox.base_sandbox import SandboxAlias, parse_sandbox_config
+
+        assert SandboxAlias == {"local": "LocalSandbox"}
+        cfg = parse_sandbox_config({})
+        assert cfg is not None and cfg.type == "local"
+        with pytest.raises(ValidationError):
+            parse_sandbox_config({"type": "e2b"})

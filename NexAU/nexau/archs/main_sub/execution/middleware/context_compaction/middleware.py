@@ -32,7 +32,9 @@ from ...hooks import AfterModelHookInput, BeforeModelHookInput, HookResult, Midd
 from ...llm_caller import LLMCaller
 from .config import CompactionConfig
 from .factory import create_compaction_strategy, create_emergency_compaction_strategy, create_trigger_strategy
-from .history_archive import BoundaryRecord, HistoryArchiveWriter, build_archive_hint
+from collections import Counter
+
+from .history_archive import ArchiveError, BoundaryRecord, HistoryArchiveWriter, build_archive_hint
 from .llm_config_utils import normalize_summary_llm_overrides, resolve_summary_llm_config
 
 if TYPE_CHECKING:
@@ -668,20 +670,25 @@ class ContextCompactionMiddleware(Middleware):
             after_tokens,
         )
         if has_shrunk:
-            # RFC-0021: archive only accepted compactions, and drop hint if it would erase token savings.
-            archived_messages = self._maybe_archive_compaction(
-                agent_state=hook_input.agent_state,
-                messages_before=messages,
-                messages_after=compacted_messages,
-                tokens_before=current_tokens,
-                tokens_after=after_tokens,
-                trigger_reason=trigger_reason,
-                strategy_name=self.compaction_strategy.name,
-            )
-            archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
-            if self._has_meaningful_reduction(original_count, len(archived_messages), current_tokens, archived_tokens):
-                compacted_messages = archived_messages
-                after_tokens = archived_tokens
+            # RFC-0021: archive only accepted compactions; fail closed if durable archiving fails.
+            try:
+                archived_messages = self._maybe_archive_compaction(
+                    agent_state=hook_input.agent_state,
+                    messages_before=messages,
+                    messages_after=compacted_messages,
+                    tokens_before=current_tokens,
+                    tokens_after=after_tokens,
+                    trigger_reason=trigger_reason,
+                    strategy_name=self.compaction_strategy.name,
+                )
+            except ArchiveError as archive_err:
+                logger.error("[ContextCompactionMiddleware] Pre-call archive failed; aborting destructive compaction: %s", archive_err)
+                has_shrunk = False
+            else:
+                archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
+                if self._has_meaningful_reduction(original_count, len(archived_messages), current_tokens, archived_tokens):
+                    compacted_messages = archived_messages
+                    after_tokens = archived_tokens
         if not has_shrunk:
             logger.info(
                 "[ContextCompactionMiddleware] Pre-call compaction produced no shrinkable savings "
@@ -1162,21 +1169,26 @@ class ContextCompactionMiddleware(Middleware):
             compacted_tokens,
         )
         if has_shrunk:
-            # RFC-0021: archive only accepted compactions, and drop hint if it would erase token savings.
-            archived_messages = self._maybe_archive_compaction(
-                agent_state=hook_input.agent_state,
-                messages_before=messages,
-                messages_after=compacted_messages,
-                tokens_before=original_estimate,
-                tokens_after=compacted_tokens,
-                trigger_reason=trigger_reason,
-                strategy_name=self.compaction_strategy.name,
-            )
-            archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
-            if self._has_meaningful_reduction(original_message_count, len(archived_messages), original_estimate, archived_tokens):
-                compacted_messages = archived_messages
-                compacted_tokens = archived_tokens
-                compacted_message_count = len(compacted_messages)
+            # RFC-0021: archive only accepted compactions; fail closed if durable archiving fails.
+            try:
+                archived_messages = self._maybe_archive_compaction(
+                    agent_state=hook_input.agent_state,
+                    messages_before=messages,
+                    messages_after=compacted_messages,
+                    tokens_before=original_estimate,
+                    tokens_after=compacted_tokens,
+                    trigger_reason=trigger_reason,
+                    strategy_name=self.compaction_strategy.name,
+                )
+            except ArchiveError as archive_err:
+                logger.error("[ContextCompactionMiddleware] Post-call archive failed; aborting destructive compaction: %s", archive_err)
+                has_shrunk = False
+            else:
+                archived_tokens = self._estimate_tokens(archived_messages, tools=hook_input.tools)
+                if self._has_meaningful_reduction(original_message_count, len(archived_messages), original_estimate, archived_tokens):
+                    compacted_messages = archived_messages
+                    compacted_tokens = archived_tokens
+                    compacted_message_count = len(compacted_messages)
         if not has_shrunk:
             logger.info(
                 "[ContextCompactionMiddleware] Post-call compaction produced no shrinkable savings "
@@ -1297,6 +1309,38 @@ class ContextCompactionMiddleware(Middleware):
         agent_id = getattr(agent_state, "agent_id", None)  # noqa: B009
         return agent_id if isinstance(agent_id, str) and agent_id else None
 
+    @staticmethod
+    def _select_messages_to_archive(
+        messages_before: list[Message],
+        messages_after: list[Message],
+    ) -> list[Message]:
+        """Return original pre-compaction messages removed OR modified (same ID, changed payload)."""
+        after_counts: Counter[tuple[str, str]] = Counter(
+            (str(m.id), m.model_dump_json()) for m in messages_after
+        )
+        to_archive: list[Message] = []
+        for m in messages_before:
+            sig = (str(m.id), m.model_dump_json())
+            if after_counts[sig] > 0:
+                after_counts[sig] -= 1
+            else:
+                to_archive.append(m)
+        return to_archive
+
+    @staticmethod
+    def _has_real_sandbox(agent_state: Any | None) -> bool:
+        if agent_state is None:
+            return False
+        get_sb = getattr(agent_state, "get_sandbox", None)  # noqa: B009
+        if not callable(get_sb):
+            return False
+        try:
+            from nexau.archs.sandbox.base_sandbox import BaseSandbox
+
+            return isinstance(get_sb(), BaseSandbox)
+        except Exception:
+            return False
+
     def _maybe_archive_compaction(
         self,
         *,
@@ -1308,23 +1352,27 @@ class ContextCompactionMiddleware(Middleware):
         trigger_reason: str,
         strategy_name: str,
     ) -> list[Message]:
-        """RFC-0021:  before/after,  sandbox .
+        """Persist removed/modified pre-compaction messages to the durable session-brain archive.
 
-        failure  --  exception.
-        value:  messages_after.
+        When ``save_history=True`` and a real ``BaseSandbox`` is attached, archive
+        initialization, migration, write, and verification must succeed; otherwise
+        raises ``ArchiveError`` so callers abort destructive replacement.
         """
         if not self.save_history or agent_state is None:
             return messages_after
 
+        strict = self._has_real_sandbox(agent_state)
         if self._archive_writer is None:
             self._archive_writer = HistoryArchiveWriter.from_sandbox(
                 agent_state=agent_state,
+                strict=strict,
             )
         if self._archive_writer is None:
+            if strict:
+                raise ArchiveError("Durable history archive writer failed to initialize.")
             return messages_after
 
-        after_ids = {m.id for m in messages_after}
-        removed = [m for m in messages_before if m.id not in after_ids]
+        removed = self._select_messages_to_archive(messages_before, messages_after)
         if not removed:
             return messages_after
 
@@ -1338,10 +1386,8 @@ class ContextCompactionMiddleware(Middleware):
             agent_id=self._resolve_agent_id(agent_state),
         )
         if meta is None:
-            return messages_after
+            raise ArchiveError("Durable history archive write_round() failed.")
 
-        # RFC-0021: hint, agent ("
-        # agent")
         return self._inject_archive_hint(messages_after, meta)
 
     def _inject_archive_hint(self, messages: list[Message], meta: BoundaryRecord) -> list[Message]:
