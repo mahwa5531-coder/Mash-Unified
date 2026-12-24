@@ -7,8 +7,31 @@ interface CachedTurnEntry {
   userMsg: Message;
   aiMsgCount: number;
   aiMsgContent: string;
+  aiStateKey: string;
   status?: string;
   error?: string;
+}
+
+function computeAiStateKey(aiMsgs: Message[]): string {
+  // Lightweight O(tools + steps) fingerprint so tool/file/step updates invalidate completedTurnCache.
+  let out = '';
+  for (let i = 0; i < aiMsgs.length; i++) {
+    const m = aiMsgs[i];
+    out += `${m.id}:${m.status || ''}:${m.content?.length || 0}:${m.error || ''}|`;
+    if (m.tools && m.tools.length > 0) {
+      for (let j = 0; j < m.tools.length; j++) {
+        const tl = m.tools[j];
+        const argLen = tl.args ? JSON.stringify(tl.args).length : 0;
+        const outLen = tl.output ? String(tl.output).length : 0;
+        out += `t:${tl.id}:${tl.status || ''}:${argLen}:${outLen},`;
+      }
+    }
+    if (m.steps && m.steps.length > 0) {
+      out += `s:${m.steps.length}:${(m.steps[m.steps.length - 1] as { status?: string } | undefined)?.status || ''}`;
+    }
+    out += ';';
+  }
+  return out;
 }
 
 // structural sharing cache so completed past turns retain exact object references across 60fps streaming ticks
@@ -159,12 +182,14 @@ export function buildTurns(chatMessages: Message[]): Turn[] {
     const lastAi = turn.aiMsgs[turn.aiMsgs.length - 1];
     const isCompleted = turn.status !== 'running' && lastAi?.status !== 'running';
     if (isCompleted && turn.id) {
+      const aiStateKey = computeAiStateKey(turn.aiMsgs);
       const cached = completedTurnCache.get(turn.id);
       if (
         cached &&
         cached.userMsg === turn.userMsg &&
         cached.aiMsgCount === turn.aiMsgs.length &&
         cached.aiMsgContent === (lastAi?.content || '') &&
+        cached.aiStateKey === aiStateKey &&
         cached.status === turn.status &&
         cached.error === lastAi?.error
       ) {
@@ -175,6 +200,7 @@ export function buildTurns(chatMessages: Message[]): Turn[] {
           userMsg: turn.userMsg,
           aiMsgCount: turn.aiMsgs.length,
           aiMsgContent: lastAi?.content || '',
+          aiStateKey,
           status: turn.status,
           error: lastAi?.error,
         });

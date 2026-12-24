@@ -463,8 +463,8 @@ export async function streamQuery(
 
           // 7. Run fully finished
           else if (eventType === "RUN_FINISHED") {
-            // stream is done — finalize any in-flight running tools
-            finalizeRunningTools("completed");
+            // Stream ended without a tool result for in-flight calls — never fabricate success.
+            finalizeRunningTools("unknown");
           }
 
           // 8. Errors — clean normalization avoiding raw JSON envelope dumps in chat

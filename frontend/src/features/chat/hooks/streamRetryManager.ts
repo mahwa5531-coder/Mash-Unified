@@ -128,8 +128,25 @@ export function applyStreamCompletion(messages: Message[], activeTurnId: string 
   const totalElapsed = turnStartTime > 0 ? Math.max(1, Math.round((Date.now() - turnStartTime) / 1000)) : undefined;
   const next = [...messages];
   const idx = findTargetAssistantIdx(next, activeTurnId);
+  const terminalStatus = wasUserAborted ? 'aborted' : 'completed';
+
+  // Finalize ALL still-running assistant messages belonging to this turn (not just the last one),
+  // so earlier assistant messages' tool receipts/artifacts render immediately at turn end.
+  for (let i = 0; i < next.length; i++) {
+    const m = next[i];
+    if (m.role !== 'assistant' || m.status !== 'running') continue;
+    const belongsToTurn = activeTurnId ? m.turnId === activeTurnId : i === idx;
+    if (!belongsToTurn) continue;
+    next[i] = {
+      ...pruneTransientCompaction(m),
+      status: terminalStatus,
+      retryAttempt: undefined,
+      totalDurationSeconds: i === idx ? (totalElapsed ?? m.totalDurationSeconds) : m.totalDurationSeconds,
+    };
+  }
+
   if (idx >= 0 && next[idx].status !== 'aborted' && next[idx].status !== 'error') {
-    next[idx] = { ...pruneTransientCompaction(next[idx]), status: wasUserAborted ? 'aborted' : 'completed', retryAttempt: undefined, totalDurationSeconds: totalElapsed ?? next[idx].totalDurationSeconds };
+    next[idx] = { ...pruneTransientCompaction(next[idx]), status: terminalStatus, retryAttempt: undefined, totalDurationSeconds: totalElapsed ?? next[idx].totalDurationSeconds };
   } else if (idx >= 0) {
     const cleaned = pruneTransientCompaction(next[idx]);
     next[idx] = cleaned.totalDurationSeconds === undefined && totalElapsed ? { ...cleaned, totalDurationSeconds: totalElapsed } : cleaned;

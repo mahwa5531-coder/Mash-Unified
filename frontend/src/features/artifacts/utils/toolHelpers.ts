@@ -8,7 +8,16 @@
  * Reusable guard preventing phantom cards from unexecuted, pending, or failed tools.
  */
 export function isSuccessfulToolCall(t: any): boolean {
-  if (!t || t.status === 'failed' || t.status === 'pending_approval' || (t.status as string) === 'running' || !t.output) {
+  if (
+    !t ||
+    t.status === 'failed' ||
+    t.status === 'pending_approval' ||
+    t.status === 'unknown' ||
+    t.status === 'cancelled' ||
+    t.status === 'denied' ||
+    (t.status as string) === 'running' ||
+    !t.output
+  ) {
     return false;
   }
   const out = String(t.output).trim().toLowerCase();

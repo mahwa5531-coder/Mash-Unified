@@ -40,7 +40,7 @@ export function extractArtifacts(msg: Message): ArtifactItem[] {
       const toolName = (t.name || '').toLowerCase();
       if (!rawPath && (toolName.includes('command') || toolName.includes('shell') || toolName === 'run_code')) {
         const cmdText = `${args.CommandLine || args.cmd || args.command || ''} ${String(t.output || '')}`;
-        const match = cmdText.match(/(?:Audit_Deliverables|working_papers)[/\\][^\s"'<>|;]+\.md/i);
+        const match = cmdText.match(/(?:Audit_Deliverables|working_papers|workpapers)[/\\][^\s"'<>|;]+\.md/i);
         if (match) {
           rawPath = match[0];
         }
@@ -50,7 +50,7 @@ export function extractArtifacts(msg: Message): ArtifactItem[] {
         const pathStr = String(rawPath);
         const meta = args.ArtifactMetadata || args.artifact_metadata;
         const { isArtifact, type } = classifyArtifact(pathStr, meta);
-        const canonicalKey = (pathStr.split(/[/\\]/).pop() || pathStr).toLowerCase();
+        const canonicalKey = pathStr.replace(/\\/g, '/').toLowerCase();
         if (isArtifact && !seenPaths.has(canonicalKey)) {
           seenPaths.add(canonicalKey);
           const rawFilename = pathStr.split(/[/\\]/).pop() || '';
