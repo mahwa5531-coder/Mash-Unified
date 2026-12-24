@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Synchronously query the assigned ephemeral backend URL and version from Main process
 let backendUrl = 'http://127.0.0.1:8000';
-let appVersion = '0.1.0';
+let appVersion = '0.1.1';
 try {
   backendUrl = ipcRenderer.sendSync('mash-get-api-url') || backendUrl;
   appVersion = ipcRenderer.sendSync('mash-get-version') || appVersion;

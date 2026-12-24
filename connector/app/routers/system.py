@@ -34,7 +34,7 @@ async def get_system_info():
 
     return {
         "installation_id": get_installation_id(),
-        "version": "0.1.0",
+        "version": "0.1.1",
         "platform": platform.platform(),
         "os": sys.platform,
         "python_version": sys.version.split()[0],
@@ -45,13 +45,13 @@ async def get_system_info():
 
 class UpdateStateRequest(BaseModel):
     status: str
-    version: str | None = "0.1.0"
+    version: str | None = "0.1.1"
     progress: int | None = 0
 
 
 _desktop_update_state = {
     "status": "idle",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "progress": 0,
 }
 

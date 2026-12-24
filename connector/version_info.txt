@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'LedgerVouch'),
           StringStruct('FileDescription', 'LedgerVouch Local Engine'),
-          StringStruct('FileVersion', '0.1.0.0'),
+          StringStruct('FileVersion', '0.1.1.0'),
           StringStruct('InternalName', 'connector'),
           StringStruct('LegalCopyright', 'Copyright (c) LedgerVouch'),
           StringStruct('OriginalFilename', 'connector.exe'),
           StringStruct('ProductName', 'LedgerVouch'),
-          StringStruct('ProductVersion', '0.1.0.0'),
+          StringStruct('ProductVersion', '0.1.1.0'),
         ],
       )
     ]),
