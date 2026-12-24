@@ -151,6 +151,8 @@ def plan_adaptive_retention(
         if _group_contains_protected_tool(group, unresolved_ids):
             protected_indices.append(idx)
     protected_set = set(protected_indices)
+    # protected_indices is built in ascending order; O(1) check avoids O(N*P) any() scan.
+    earliest_protected = protected_indices[0] if protected_indices else n
 
     reasons: dict[int, str] = {}
     keep_start = n  # exclusive-below start of retained suffix [keep_start, n)
@@ -178,8 +180,8 @@ def plan_adaptive_retention(
             kept_tokens += g_tok
             reasons[idx] = "within_tail_budget"
         else:
-            # Check whether any earlier group is protected; stop only if none remain.
-            if any(p < idx for p in protected_set):
+            # Stop immediately once no earlier protected group exists: O(1).
+            if idx > earliest_protected:
                 continue
             break
 

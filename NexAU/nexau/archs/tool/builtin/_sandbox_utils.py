@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import unquote, unquote_to_bytes
+from urllib.parse import unquote_to_bytes
 
 from nexau.archs.main_sub.agent_state import AgentState
 from nexau.archs.sandbox import BaseSandbox
-
 
 _DEFAULT_LOCAL_SANDBOX: BaseSandbox | None = None
 
@@ -61,12 +60,21 @@ def resolve_path(path: str, sandbox: BaseSandbox) -> str:
             if clean.startswith(".user_uploaded") or clean.startswith(".user_uploaded/") or clean.startswith(".user_uploaded\\"):
                 brain_target = (brain_dir / clean).resolve()
                 return str(brain_target)
-            # Fallback to session .user_uploaded folder if not present in sandbox.work_dir
+            # Fallback to session .user_uploaded or compaction history archive images if not in sandbox.work_dir
             work_target = Path(str(sandbox.work_dir)) / clean
             if not work_target.exists():
                 upload_fallback = (brain_dir / ".user_uploaded" / clean).resolve()
                 if upload_fallback.exists():
                     return str(upload_fallback)
+                norm_clean = clean.replace("\\", "/")
+                if norm_clean.startswith("images/"):
+                    archive_root = brain_dir / ".system_generated" / "nexau_history_archive"
+                    if archive_root.is_dir():
+                        for candidate in archive_root.glob(f"*/{norm_clean}"):
+                            if candidate.is_file():
+                                resolved = candidate.resolve()
+                                if resolved.is_relative_to(archive_root.resolve()):
+                                    return str(resolved)
         except Exception:
             pass
 

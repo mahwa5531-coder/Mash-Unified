@@ -254,3 +254,52 @@ def test_sliding_window_set_runtime_budget_and_emergency_wiring():
     emergency_cfg, _ = mw._resolve_summary_runtime(base, None)
     assert emergency_cfg.extra_params.get("reasoning_effort") == "none"
     assert base.extra_params.get("reasoning_effort") == "high"
+
+
+def test_resolve_path_finds_archived_image_and_blocks_traversal(tmp_path, monkeypatch):
+    from nexau.archs.platform import path_helpers
+    from nexau.archs.tool.builtin._sandbox_utils import resolve_path
+
+    brain = tmp_path / "brain" / "sess_img_test"
+    img = brain / ".system_generated" / "nexau_history_archive" / "agent_abc" / "images" / "m1-0.png"
+    img.parent.mkdir(parents=True)
+    img.write_bytes(b"PNGDATA")
+    secret = brain / ".system_generated" / "secret.txt"
+    secret.write_text("nope", encoding="utf-8")
+
+    monkeypatch.setattr(path_helpers, "get_session_brain_dir", lambda sid=None, project_id=None: brain)
+    sb = LocalSandbox(sandbox_id="sess_img_test", work_dir=str(tmp_path / "ws"))
+
+    assert resolve_path("file:images/m1-0.png", sb) == str(img.resolve())
+    # Traversal outside archive_root must NOT resolve to the secret file.
+    traversed = resolve_path("file:images/../../secret.txt", sb)
+    assert traversed != str(secret.resolve())
+
+
+def test_keep_user_rounds_and_adaptive_early_protected_group_scale_cleanly():
+    from nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.compact_tool_result import (
+        ToolResultCompaction,
+    )
+
+    tc = TokenCounter()
+    msgs = [
+        Message(role=Role.SYSTEM, content=[TextBlock(text="sys")]),
+        Message(role=Role.USER, content=[TextBlock(text="round 1")]),
+        *_tool_iter(1, "old tool output " * 40),
+        Message(role=Role.USER, content=[TextBlock(text="round 2")]),
+        *_tool_iter(2, "recent tool output"),
+    ]
+    compacted = ToolResultCompaction(keep_user_rounds=1).compact(msgs)
+    old_block = compacted[3].content[0]
+    new_block = compacted[-1].content[0]
+    assert isinstance(old_block, ToolResultBlock)
+    assert isinstance(new_block, ToolResultBlock)
+    assert old_block.content != "recent tool output"
+    assert new_block.content == "recent tool output"
+
+    # 300 groups with group 0 unresolved: O(N) earliest_protected keeps suffix contiguous back to 0.
+    groups = [_tool_iter(0, "pending", outcome_unknown=True)] + [_tool_iter(i, "ok " * 20) for i in range(1, 300)]
+    plan = plan_adaptive_retention(groups, token_counter=tc, usable_input_budget=10_000, retained_tail_ratio=0.12)
+    assert plan.protected_group_indices == (0,)
+    assert len(plan.groups_to_keep) == 300
+    assert plan.groups_to_compress == []

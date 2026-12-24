@@ -120,39 +120,24 @@ class ToolResultCompaction:
             result.append(messages[0])
             start_idx = 1
 
-        # Determine protected message indices based on keep_user_rounds or keep_iterations
+        # Determine protected message indices in O(N) via a single identity map.
         protected_indices: set[int] = set()
+        msg_id_to_index = {id(messages[i]): i for i in range(start_idx, len(messages))}
 
         if self.keep_user_rounds > 0:
             # Use keep_user_rounds logic
             user_rounds = self._group_into_user_rounds(messages[start_idx:])
-            if len(user_rounds) > self.keep_user_rounds:
-                rounds_to_protect = user_rounds[-self.keep_user_rounds :]
-            else:
-                rounds_to_protect = user_rounds
-
-            # Collect indices of messages in protected user rounds
-            for round_msgs in rounds_to_protect:
-                for msg in round_msgs:
-                    for i in range(start_idx, len(messages)):
-                        if messages[i] is msg:
-                            protected_indices.add(i)
-                            break
+            groups_to_protect = user_rounds[-self.keep_user_rounds :] if len(user_rounds) > self.keep_user_rounds else user_rounds
         else:
             # Use keep_iterations logic (original behavior)
             iterations = self._group_into_iterations(messages[start_idx:])
-            if len(iterations) > self.keep_iterations:
-                iterations_to_protect = iterations[-self.keep_iterations :]
-            else:
-                iterations_to_protect = iterations
+            groups_to_protect = iterations[-self.keep_iterations :] if len(iterations) > self.keep_iterations else iterations
 
-            # Collect indices of messages in protected iterations in O(N) via identity map.
-            msg_id_to_index = {id(messages[i]): i for i in range(start_idx, len(messages))}
-            for iteration_msgs in iterations_to_protect:
-                for msg in iteration_msgs:
-                    idx = msg_id_to_index.get(id(msg))
-                    if idx is not None:
-                        protected_indices.add(idx)
+        for group_msgs in groups_to_protect:
+            for msg in group_msgs:
+                idx = msg_id_to_index.get(id(msg))
+                if idx is not None:
+                    protected_indices.add(idx)
 
         # micro-compact: 构建 tool_use_id → tool_name 映射，用于 compactable_tools 过滤
         tool_use_id_to_name: dict[str, str] = {}
