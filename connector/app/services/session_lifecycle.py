@@ -321,21 +321,31 @@ async def undo_session_turn(
         # 1. Direct run_id match
         if run_id:
             target_run_id = run_id
-        # 2. Match by turn_id across stored message metadata or action IDs
+        # 2. Match by turn_id across run_id ("turn_<rid>"), stored message metadata, or action IDs
         elif turn_id:
             for a in actions:
+                a_run_id = str(getattr(a, "run_id", "") or "")
+                if a_run_id and (turn_id == f"turn_{a_run_id}" or turn_id == a_run_id):
+                    target_run_id = a_run_id
+                    break
+                if getattr(a, "action_id", "") == turn_id:
+                    target_run_id = a_run_id
+                    break
                 msgs = a.append_messages or a.replace_messages or []
                 for m in msgs:
                     meta = getattr(m, "metadata", None) or (m.get("metadata") if isinstance(m, dict) else {})
                     m_id = getattr(m, "id", None) or (m.get("id") if isinstance(m, dict) else None)
                     t_id = meta.get("turn_id") if isinstance(meta, dict) else None
-                    if t_id == turn_id or m_id == turn_id or getattr(a, "action_id", "") == turn_id:
-                        target_run_id = getattr(a, "run_id", "")
+                    if t_id == turn_id or m_id == turn_id:
+                        target_run_id = a_run_id
                         break
                 if target_run_id:
                     break
+            # Never fall back to window-relative from_turn when an explicit turn_id misses.
+            if not target_run_id:
+                raise HTTPException(status_code=404, detail=f"Target turn '{turn_id}' not found")
 
-        # 3. Fallback: integer turn count or latest turn
+        # 3. Fallback: integer turn count or latest turn (only when neither run_id nor turn_id supplied)
         if not target_run_id:
             user_runs: list[str] = []
             for a in actions:

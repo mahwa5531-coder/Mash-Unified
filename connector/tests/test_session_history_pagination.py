@@ -165,3 +165,43 @@ def test_lru_cache_speedup_and_orphan_tool_unknown(tmp_path: Path):
             await db._engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_undo_matches_synthetic_turn_id_and_rejects_unmatched_turn_id(tmp_path: Path):
+    """Paginated undo must match turn_<run_id> and return 404 instead of using window-relative from_turn."""
+    import pytest
+    from fastapi import HTTPException
+    from app.services.session_lifecycle import undo_session_turn
+    from nexau.archs.session.models import SessionModel
+
+    async def exercise():
+        db = await _open_db(tmp_path / "undo_guard.db")
+        await db.setup_models([SessionModel])
+        try:
+            sid = "sess_undo_guard"
+            await db.create(SessionModel(session_id=sid, user_id="default_user", root_agent_id="root"))
+            for idx in (1, 2, 3):
+                rid = f"run_{idx}"
+                f = dict(user_id="default_user", session_id=sid, agent_id="root", root_run_id=rid)
+                await db.create(AgentRunActionModel.create_run_start(run_id=rid, **f))
+                await db.create(AgentRunActionModel.create_append(
+                    run_id=rid, messages=[Message.user(f"U{idx}"), Message.assistant(f"A{idx}")], **f
+                ))
+                await db.create(AgentRunActionModel.create_run_end(run_id=rid, status="ok", **f))
+
+            # Unmatched explicit turn_id must raise 404, NOT undo run_1 (from_turn=0).
+            with pytest.raises(HTTPException) as exc_info:
+                await undo_session_turn(db, session_id=sid, from_turn=0, turn_id="turn_nonexistent")
+            assert exc_info.value.status_code == 404
+            still_all = await load_session_transcript(db, session_id=sid, limit=10)
+            assert [l["content"] for l in still_all["lines"]] == ["U1", "A1", "U2", "A2", "U3", "A3"]
+
+            # Synthetic turn_id ("turn_<run_id>") matches run_2 accurately even with wrong from_turn=0.
+            res = await undo_session_turn(db, session_id=sid, from_turn=0, turn_id="turn_run_2")
+            assert res["undone_run_id"] == "run_2"
+            after = await load_session_transcript(db, session_id=sid, limit=10)
+            assert [l["content"] for l in after["lines"]] == ["U1", "A1"]
+        finally:
+            await db._engine.dispose()
+
+    asyncio.run(exercise())
