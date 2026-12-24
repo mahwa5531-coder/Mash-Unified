@@ -98,13 +98,12 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-      - name: Install desktop and Connector dependencies
-        run: |
-          python -m pip install -r requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm --prefix frontend ci
+      - name: Install Python dependencies
+        run: python -m pip install --prefer-binary -r requirements.txt
+      - name: Install root Electron dependencies
+        run: npm ci
+      - name: Install frontend Playwright dependencies
+        run: npm --prefix frontend ci
       - name: Build exported frontend
         run: npm --prefix frontend run build
       - name: Install browser for the runtime test

@@ -10,11 +10,11 @@ export default defineConfig({
   fullyParallel: false,
   forbidOnly: true,
   retries: 0,
-  workers: 1,
+  workers: process.env.CI ? 2 : undefined,
   reporter: [['list'], [path.resolve(__dirname, 'tests/e2e/required-reporter.cjs')]],
   use: {
     baseURL: 'http://127.0.0.1:3000',
-    trace: 'off',
+    trace: 'retain-on-failure',
     viewport: { width: 1440, height: 900 },
   },
   projects: [
@@ -30,7 +30,7 @@ export default defineConfig({
     command: 'npx serve out -l 3000',
     cwd: path.resolve(__dirname),
     url: 'http://127.0.0.1:3000',
-    reuseExistingServer: true,
+    reuseExistingServer: !process.env.CI,
     timeout: 60000,
   },
 });

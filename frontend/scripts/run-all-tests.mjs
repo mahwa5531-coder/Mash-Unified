@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import os from 'node:os';
 import process from 'node:process';
 
 const testSuites = [
@@ -39,36 +40,57 @@ console.log(`\n===============================================================`)
 console.log(`  Mash Frontend Test Harness - Running ${testSuites.length} Test Suites`);
 console.log(`===============================================================\n`);
 
+const maxWorkers = Math.max(
+  1,
+  Number.parseInt(process.env.FRONTEND_TEST_WORKERS || '', 10) || Math.min(4, os.cpus().length || 2),
+);
+console.log(`  Running with bounded concurrency: ${maxWorkers} workers\n`);
+
 let passedCount = 0;
 let failedCount = 0;
+let nextIndex = 0;
 const isWindows = process.platform === 'win32';
 
-for (let i = 0; i < testSuites.length; i++) {
-  const suite = testSuites[i];
-  const prefix = `[${i + 1}/${testSuites.length}]`;
-  process.stdout.write(`${prefix} ${suite.name} ... `);
-  const start = Date.now();
-
-  const executable = isWindows && suite.cmd !== 'node' ? `${suite.cmd}.cmd` : suite.cmd;
-  const result = spawnSync(executable, suite.args, {
-    stdio: 'pipe',
-    encoding: 'utf-8',
-    shell: isWindows,
+function runSuite(suite, index) {
+  return new Promise((resolve) => {
+    const prefix = `[${index + 1}/${testSuites.length}]`;
+    const start = Date.now();
+    const executable = isWindows && suite.cmd !== 'node' ? `${suite.cmd}.cmd` : suite.cmd;
+    const child = spawn(executable, suite.args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: isWindows,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.on('error', (error) => {
+      resolve({ prefix, suite, code: 1, duration: Date.now() - start, stdout, stderr, error });
+    });
+    child.on('close', (code) => {
+      resolve({ prefix, suite, code: code ?? 1, duration: Date.now() - start, stdout, stderr, error: null });
+    });
   });
+}
 
-  const duration = Date.now() - start;
-
-  if (result.status === 0) {
-    passedCount++;
-    console.log(`PASS (${duration}ms)`);
-  } else {
-    failedCount++;
-    console.log(`FAIL (${duration}ms)`);
-    if (result.stderr) console.error(result.stderr);
-    if (result.stdout) console.log(result.stdout);
-    if (result.error) console.error(result.error);
+async function worker() {
+  while (nextIndex < testSuites.length) {
+    const idx = nextIndex++;
+    const res = await runSuite(testSuites[idx], idx);
+    if (res.code === 0) {
+      passedCount++;
+      console.log(`${res.prefix} ${res.suite.name} ... PASS (${res.duration}ms)`);
+    } else {
+      failedCount++;
+      console.log(`${res.prefix} ${res.suite.name} ... FAIL (${res.duration}ms)`);
+      if (res.stderr) console.error(res.stderr);
+      if (res.stdout) console.log(res.stdout);
+      if (res.error) console.error(res.error);
+    }
   }
 }
+
+await Promise.all(Array.from({ length: Math.min(maxWorkers, testSuites.length) }, () => worker()));
 
 console.log(`\n===============================================================`);
 console.log(`  Frontend suites completed with ${passedCount} passed and ${failedCount} failed.`);

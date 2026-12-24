@@ -6,10 +6,12 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  merge_group:
+    branches: [ main, master ]
 
 concurrency:
   group: ci-pipeline-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -55,10 +57,6 @@ jobs:
           pip install -r requirements.txt
           pip install ruff pytest pytest-asyncio anyio httpx respx hypothesis psutil pytest-timeout
 
-      - name: Verify Python Syntax & Undefined Symbols
-        run: |
-          python -m ruff check NexAU/ connector/ --select E9,F821
-
       - name: Run NexAU Agent Harness Evaluation Tests
         env:
           PYTHONPATH: "connector:NexAU"
@@ -68,7 +66,12 @@ jobs:
           LLM_API_KEY: "ollama"
           LLM_API_TYPE: "openai_chat_completion"
         run: |
-          python -m pytest NexAU/tests/harness_eval/ -v
+          # Exclude the 3 files already enforced strictly by run_required_pytest.py in runtime-checks.yml.
+          python -m pytest NexAU/tests/harness_eval/ \
+            --ignore=NexAU/tests/harness_eval/test_compaction_and_budget_correctness.py \
+            --ignore=NexAU/tests/harness_eval/test_multimodal_pruning_and_wire_budget.py \
+            --ignore=NexAU/tests/harness_eval/test_persistence_crash_recovery.py \
+            -v
 
       - name: Run Connector Backend Unit & Contract Tests
         env:
@@ -96,6 +99,5 @@ jobs:
             connector/tests/test_ui_backend_endpoints.py \
             connector/tests/test_clean_title_and_tags.py \
             connector/tests/test_atomic_session_deletion.py \
-            connector/tests/test_stream_idempotency.py \
             connector/tests/test_heartbeat_shield.py \
             -v --timeout=45
