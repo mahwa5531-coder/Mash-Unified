@@ -448,3 +448,164 @@ def test_namespace_qualified_archive_image_disambiguation(tmp_path, monkeypatch)
     pb = resolve_path("file:nexau_history_archive/ns_b/images/m1-0.png", sb)
     assert Path(pa).read_bytes() == b"BYTES_A"
     assert Path(pb).read_bytes() == b"BYTES_B"
+
+
+def test_replace_all_async_awaits_persist_and_propagates_errors_and_cancel():
+    import asyncio
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from nexau.archs.main_sub.framework_context import HistoryAPI
+    from nexau.archs.main_sub.history_list import HistoryList
+    from nexau.archs.session.agent_run_action_service import AgentRunActionKey
+    from nexau.archs.session.models.agent_run_action_model import CompactAutoVariant
+
+    calls: list[dict[str, object]] = []
+    appended: list[list[Message]] = []
+
+    class _ActionSvc:
+        def __init__(self, fail: BaseException | None = None):
+            self.fail = fail
+
+        async def persist_replace(self, **kwargs):
+            await asyncio.sleep(0)
+            calls.append(kwargs)
+            if self.fail is not None:
+                raise self.fail
+
+        async def persist_append(self, **kwargs):
+            await asyncio.sleep(0)
+            appended.append(list(kwargs["messages"]))
+
+    m_sys = Message(role=Role.SYSTEM, content=[TextBlock(text="sys")])
+    m_old = Message(role=Role.USER, content=[TextBlock(text="old")])
+    m_sum = Message(role=Role.USER, content=[TextBlock(text="summary")], metadata={"isSummary": True})
+    m_new = Message(role=Role.ASSISTANT, content=[TextBlock(text="after")])
+    variant = CompactAutoVariant(strategy="llm_summary")
+    key1 = AgentRunActionKey(user_id="u1", session_id="s1", agent_id="a1")
+    key2 = AgentRunActionKey(user_id="u1", session_id="s2", agent_id="a1")
+    key3 = AgentRunActionKey(user_id="u1", session_id="s3", agent_id="a1")
+
+    async def _run():
+        # 1. Success: awaits persist_replace exactly once, preserves identifiers, aligns baseline for APPEND.
+        svc = _ActionSvc()
+        hl = HistoryList(
+            [m_sys, m_old],
+            session_manager=cast(Any, SimpleNamespace(agent_run_action=svc)),
+            history_key=key1,
+            run_id="r1",
+            root_run_id="rr1",
+            parent_run_id="pr1",
+            agent_name="auditor",
+        )
+        api = HistoryAPI(_history=hl)
+        await api.replace_async([m_sys, m_sum], extra=variant)
+        assert len(calls) == 1
+        assert calls[0]["key"] == key1
+        assert calls[0]["run_id"] == "r1"
+        assert calls[0]["root_run_id"] == "rr1"
+        assert calls[0]["parent_run_id"] == "pr1"
+        assert calls[0]["agent_name"] == "auditor"
+        assert calls[0]["extra"] is variant
+        assert list(hl) == [m_sys, m_sum]
+        assert api.consume_pending_replace_messages() == [m_sys, m_sum]
+
+        # Subsequent flush appends ONLY m_new (no duplicate REPLACE).
+        hl.append(m_new)
+        await hl.flush_async()
+        assert len(calls) == 1
+        assert appended == [[m_new]]
+
+        # 2. Persistence error propagates; in-memory history stays unchanged.
+        err_svc = _ActionSvc(fail=RuntimeError("db write failed"))
+        hl_err = HistoryList(
+            [m_sys, m_old],
+            session_manager=cast(Any, SimpleNamespace(agent_run_action=err_svc)),
+            history_key=key2,
+            run_id="r2",
+            root_run_id="rr2",
+        )
+        api_err = HistoryAPI(_history=hl_err)
+        with pytest.raises(RuntimeError, match="db write failed"):
+            await api_err.replace_async([m_sys, m_sum], extra=variant)
+        assert list(hl_err) == [m_sys, m_old]
+        assert api_err.consume_pending_replace_messages() is None
+
+        # 3. Cancellation propagates without mutating history.
+        cancel_svc = _ActionSvc(fail=asyncio.CancelledError())
+        hl_cancel = HistoryList(
+            [m_sys, m_old],
+            session_manager=cast(Any, SimpleNamespace(agent_run_action=cancel_svc)),
+            history_key=key3,
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await hl_cancel.replace_all_async([m_sys, m_sum], replace_extra=variant)
+        assert list(hl_cancel) == [m_sys, m_old]
+
+        # 4. No persistence configured remains a safe no-op.
+        hl_local = HistoryList([m_sys, m_old])
+        await hl_local.replace_all_async([m_sys, m_sum], replace_extra=variant)
+        assert list(hl_local) == [m_sys, m_sum]
+
+    asyncio.run(_run())
+
+
+def test_sliding_window_token_budget_consumed_vs_unread_oversized_tail():
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from nexau.archs.main_sub.execution.middleware.context_compaction.compact_stratigies.sliding_window import (
+        SlidingWindowCompaction,
+    )
+
+    prompt_path = str(
+        Path(__file__).resolve().parents[2]
+        / "nexau"
+        / "archs"
+        / "main_sub"
+        / "execution"
+        / "middleware"
+        / "context_compaction"
+        / "prompts"
+        / "compact_prompt.md"
+    )
+    sw = SlidingWindowCompaction(
+        retention_mode="token_budget",
+        retained_tail_ratio=0.12,
+        safety_margin_ratio=0.05,
+        max_context_tokens=2_000,
+        compact_prompt_path=prompt_path,
+    )
+
+    # 1. Consumed oversized newest group IS eligible to compress under token_budget.
+    consumed_msgs = [
+        Message(role=Role.SYSTEM, content=[TextBlock(text="sys")]),
+        Message(role=Role.USER, content=[TextBlock(text="Analyze the audit skill")]),
+        Message(role=Role.ASSISTANT, content=[ToolUseBlock(id="tc_big", name="audit_skill_tool", input={})]),
+        Message(role=Role.TOOL, content=[ToolResultBlock(tool_use_id="tc_big", content="guidance " * 500)]),
+        Message(role=Role.ASSISTANT, content=[TextBlock(text="I have reviewed the guidance and completed step 1.")]),
+    ]
+    with patch.object(sw, "_generate_summary_safe", return_value="Concise summary of consumed guidance"):
+        res_consumed = sw.compact(consumed_msgs)
+    assert any(
+        isinstance(b, TextBlock) and "Concise summary of consumed guidance" in b.text
+        for m in res_consumed
+        for b in m.content
+    )
+
+    # 2. Unread oversized newest group stays protected (not compressed).
+    unread_msgs = consumed_msgs[:-1]
+    with patch.object(sw, "_generate_summary_safe", return_value="Should not run"):
+        res_unread = sw.compact(unread_msgs)
+    assert res_unread == unread_msgs
+
+    # 3. Fixed-iterations mode behavior remains unchanged (3 groups <= keep_iterations=3 -> no-op).
+    sw_fixed = SlidingWindowCompaction(
+        retention_mode="fixed_iterations",
+        keep_iterations=3,
+        max_context_tokens=2_000,
+        compact_prompt_path=prompt_path,
+    )
+    with patch.object(sw_fixed, "_generate_summary_safe", return_value="Should not run"):
+        res_fixed = sw_fixed.compact(consumed_msgs)
+    assert res_fixed == consumed_msgs

@@ -102,6 +102,17 @@ class HistoryAPI:
             return
         self._history.replace_all(messages, replace_extra=extra)
 
+    async def replace_async(
+        self,
+        messages: list[Message],
+        *,
+        extra: ReplaceVariantBase,
+    ) -> None:
+        """Emit a typed REPLACE event and await its durable persistence."""
+        if self._history is not None:
+            await self._history.replace_all_async(messages, replace_extra=extra)
+        self._pending_replace_messages = list(messages)
+
     def consume_pending_replace_messages(self) -> list[Message] | None:
         """Return and clear messages from a direct replace call.
 

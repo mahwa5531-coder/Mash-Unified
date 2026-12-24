@@ -298,6 +298,40 @@ class HistoryList(list[Message]):
             if replace_extra is not None:
                 self._schedule_typed_replace(new_messages, replace_extra)
 
+    async def replace_all_async(
+        self,
+        new_messages: list[Message],
+        *,
+        update_baseline: bool = False,
+        replace_extra: ReplaceVariantBase | None = None,
+    ) -> None:
+        """Replace history and await typed REPLACE persistence before mutating state.
+
+        Unlike :meth:`replace_all`, this never schedules a fire-and-forget write:
+        when ``replace_extra`` is provided and persistence is active, it awaits
+        ``AgentRunActionService.persist_replace`` first and propagates errors or
+        cancellation without leaving in-memory state or baseline out of sync.
+        """
+        prepared = list(new_messages)
+        self._resize_oversized_images(prepared)
+        if replace_extra is not None and self._persistence_enabled and self._session_manager and self._history_key:
+            await self._session_manager.agent_run_action.persist_replace(
+                key=self._history_key,
+                run_id=self._run_id or "unknown",
+                root_run_id=self._root_run_id or "unknown",
+                parent_run_id=self._parent_run_id,
+                agent_name=self._agent_name,
+                messages=prepared,
+                extra=replace_extra,
+            )
+        self.clear()
+        super().extend(prepared)
+        if self._persistence_enabled:
+            self._pending_messages.clear()
+            if update_baseline or replace_extra is not None:
+                current_non_system = [m for m in self if m.role != Role.SYSTEM]
+                self._baseline_fingerprints = self._compute_fingerprints(current_non_system)
+
     def _schedule_typed_replace(
         self,
         new_messages: list[Message],

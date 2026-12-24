@@ -195,6 +195,22 @@ def _emit_pending_history_event(
     logger.debug("RFC-0026: skipping history_event of type %r — no producer wired yet", type(event).__name__)
 
 
+async def _emit_pending_history_event_async(
+    framework_context: "FrameworkContext",
+    event: "HistoryEvent | None",
+) -> None:
+    """Async counterpart to :func:`_emit_pending_history_event` that awaits REPLACE persistence."""
+    if event is None:
+        return
+    from .history_events import ReplaceEvent
+
+    if isinstance(event, ReplaceEvent):
+        await framework_context.history.replace_async(event.messages, extra=event.extra)
+        framework_context.history.clear_pending_replace_messages()
+        return
+    logger.debug("RFC-0026: skipping history_event of type %r — no producer wired yet", type(event).__name__)
+
+
 class _IterationOutcome(Enum):
     """Signal returned by _execute_iteration_async to control the main loop.
 
@@ -1516,7 +1532,7 @@ class Executor:
             except Exception as e:
                 logger.warning(f"⚠️ Before-model middleware execution failed: {e}")
             # RFC-0026: see sync-path comment for rationale.
-            _emit_pending_history_event(
+            await _emit_pending_history_event_async(
                 state.framework_context,
                 before_model_hook_input.history_event,
             )
@@ -1977,7 +1993,7 @@ class Executor:
             except Exception as e:
                 logger.warning(f"⚠️ After-model middleware execution failed: {e}")
             # RFC-0026: see sync-path comment for rationale.
-            _emit_pending_history_event(
+            await _emit_pending_history_event_async(
                 framework_context,
                 hook_input.history_event,
             )

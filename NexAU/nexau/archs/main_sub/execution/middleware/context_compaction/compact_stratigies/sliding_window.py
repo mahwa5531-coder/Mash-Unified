@@ -341,6 +341,7 @@ class SlidingWindowCompaction:
                 retained_tail_ratio=self.retained_tail_ratio,
                 min_keep_groups=1,
                 pinned_user_msg=pinned_user_msg,
+                allow_compress_consumed_tail=True,
             )
             if not plan.groups_to_compress:
                 return None
