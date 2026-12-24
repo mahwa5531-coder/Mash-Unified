@@ -777,7 +777,7 @@ class TestImageBlockRoundTrip:
         assert img_block.base64 is None
         assert img_block.url is not None
         assert img_block.url.startswith(ARCHIVED_IMAGE_URL_PREFIX)
-        assert img_block.url == f"{ARCHIVED_IMAGE_URL_PREFIX}{IMAGES_SUBDIR}/{msg.id}-1.png"
+        assert img_block.url == f"{ARCHIVED_IMAGE_URL_PREFIX}{ARCHIVE_SUBDIR}/{_archive_path(writer).name}/{IMAGES_SUBDIR}/{msg.id}-1.png"
         assert img_block.mime_type == "image/png"
 
         # transcript 文件本身不再含原始 base64 大块 (体积控制核心目的)

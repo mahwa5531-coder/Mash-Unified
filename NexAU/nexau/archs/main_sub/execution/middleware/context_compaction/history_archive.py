@@ -146,18 +146,31 @@ def _is_within(child: Path, parent: Path) -> bool:
 
 
 def _extract_image_refs_from_line(line: str) -> list[str]:
-    """Extract relative ``images/...`` paths referenced by a JSONL line."""
+    """Extract archive-relative ``images/...`` paths referenced by a JSONL line.
+
+    Supports both legacy ``file:images/...`` and namespace-qualified
+    ``file:nexau_history_archive/<namespace>/images/...`` URIs.
+    """
     try:
         obj = json.loads(line)
     except json.JSONDecodeError:
         return []
     refs: list[str] = []
+    legacy_prefix = f"{ARCHIVED_IMAGE_URL_PREFIX}{IMAGES_SUBDIR}/"
+    ns_prefix = f"{ARCHIVED_IMAGE_URL_PREFIX}{ARCHIVE_SUBDIR}/"
 
     def _walk(node: Any) -> None:
         if isinstance(node, dict):
             url = node.get("url")
-            if isinstance(url, str) and url.startswith(f"{ARCHIVED_IMAGE_URL_PREFIX}{IMAGES_SUBDIR}/"):
-                refs.append(url[len(ARCHIVED_IMAGE_URL_PREFIX) :])
+            if isinstance(url, str):
+                if url.startswith(legacy_prefix):
+                    refs.append(url[len(ARCHIVED_IMAGE_URL_PREFIX) :])
+                elif url.startswith(ns_prefix):
+                    rest = url[len(ns_prefix) :]
+                    marker = f"/{IMAGES_SUBDIR}/"
+                    idx = rest.find(marker)
+                    if idx != -1:
+                        refs.append(rest[idx + 1 :])
             for v in node.values():
                 _walk(v)
         elif isinstance(node, list):
@@ -691,10 +704,11 @@ class HistoryArchiveWriter:
             if not Path(abs_path).is_file():
                 raise ArchiveError(f"Archived image verification failed: {abs_path}")
             extracted += 1
+            namespace = Path(self._archive_dir).name
             return img.model_copy(
                 update={
                     "base64": None,
-                    "url": f"{ARCHIVED_IMAGE_URL_PREFIX}{rel}",
+                    "url": f"{ARCHIVED_IMAGE_URL_PREFIX}{ARCHIVE_SUBDIR}/{namespace}/{rel}",
                 }
             )
 
