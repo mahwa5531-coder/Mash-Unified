@@ -72,6 +72,10 @@ middlewares:
     params:
       auto_compact: true
       compaction_strategy: "llm_summary"
+      summary_reasoning_effort: ${env.COMPACTION_SUMMARY_REASONING_EFFORT:-none}
+      retention_mode: "token_budget"
+      retained_tail_ratio: 0.12
+      # Fallback when retention_mode is set back to "fixed_iterations" (ignored in token_budget mode).
       keep_iterations: ${env.COMPACTION_KEEP_ITERATIONS:-3}
       threshold: ${env.COMPACTION_THRESHOLD:-0.75}
       emergency_compact_enabled: true

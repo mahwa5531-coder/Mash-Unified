@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
@@ -32,8 +33,6 @@ from ...hooks import AfterModelHookInput, BeforeModelHookInput, HookResult, Midd
 from ...llm_caller import LLMCaller
 from .config import CompactionConfig
 from .factory import create_compaction_strategy, create_emergency_compaction_strategy, create_trigger_strategy
-from collections import Counter
-
 from .history_archive import ArchiveError, BoundaryRecord, HistoryArchiveWriter, build_archive_hint
 from .llm_config_utils import normalize_summary_llm_overrides, resolve_summary_llm_config
 
@@ -152,6 +151,7 @@ class ContextCompactionMiddleware(Middleware):
             summary_api_key=config.summary_api_key,
             summary_api_type=config.summary_api_type,
         )
+        self.summary_reasoning_effort = config.summary_reasoning_effort
         self.summary_model = self.summary_llm_config_overrides.get("model")
         self.summary_base_url = self.summary_llm_config_overrides.get("base_url")
         self.summary_api_key = self.summary_llm_config_overrides.get("api_key")
@@ -244,6 +244,7 @@ class ContextCompactionMiddleware(Middleware):
         summary_llm_config = resolve_summary_llm_config(
             base_llm_config=llm_config,
             summary_overrides=self.summary_llm_config_overrides,
+            summary_reasoning_effort=self.summary_reasoning_effort,
         )
 
         reuse_base_client = (
@@ -633,6 +634,7 @@ class ContextCompactionMiddleware(Middleware):
         )
         try:
             self._sync_strategy_global_storage(hook_input.agent_state)
+            self._sync_strategy_budget(tools=hook_input.tools, provider_usage_tokens=None)
             compacted_messages = self._compact_messages(messages)
         except Exception as exc:
             self._emit_compaction_finished(
@@ -1141,6 +1143,7 @@ class ContextCompactionMiddleware(Middleware):
         )
         try:
             self._sync_strategy_global_storage(hook_input.agent_state)
+            self._sync_strategy_budget(tools=hook_input.tools, provider_usage_tokens=self._get_current_tokens(hook_input))
             compacted_messages = self._compact_messages(messages)
         except Exception as exc:
             self._emit_compaction_finished(
@@ -1291,6 +1294,26 @@ class ContextCompactionMiddleware(Middleware):
                 # Strategy not yet configured with an LLM config - just store gs directly
                 object.__setattr__(strategy, "_global_storage", gs)
 
+    def _sync_strategy_budget(
+        self,
+        *,
+        tools: Sequence[StructuredToolDefinitionLike] | None,
+        provider_usage_tokens: int | None,
+    ) -> None:
+        """Pass real output reserve, tool schema overhead, and provider usage into adaptive retention."""
+        setter = getattr(self.compaction_strategy, "set_runtime_budget", None)  # noqa: B009
+        if not callable(setter):
+            return
+        reserved_out = 0
+        if self._runtime_llm_config is not None and self._runtime_llm_config.max_tokens:
+            reserved_out = int(self._runtime_llm_config.max_tokens)
+        tool_tokens = self._estimate_tokens([], tools=tools) if tools else 0
+        setter(
+            reserved_output_tokens=reserved_out,
+            tool_schema_tokens=int(tool_tokens or 0),
+            provider_usage_tokens=provider_usage_tokens,
+        )
+
     def _compact_messages(
         self,
         messages: list[Message],
@@ -1315,12 +1338,14 @@ class ContextCompactionMiddleware(Middleware):
         messages_after: list[Message],
     ) -> list[Message]:
         """Return original pre-compaction messages removed OR modified (same ID, changed payload)."""
+        # Exclude created_at: Message.model_dump_json() fills created_at=None with datetime.now(),
+        # so a 1us tick between calls would otherwise mark unchanged messages as modified.
         after_counts: Counter[tuple[str, str]] = Counter(
-            (str(m.id), m.model_dump_json()) for m in messages_after
+            (str(m.id), m.model_dump_json(exclude={"created_at"})) for m in messages_after
         )
         to_archive: list[Message] = []
         for m in messages_before:
-            sig = (str(m.id), m.model_dump_json())
+            sig = (str(m.id), m.model_dump_json(exclude={"created_at"}))
             if after_counts[sig] > 0:
                 after_counts[sig] -= 1
             else:
@@ -1334,12 +1359,13 @@ class ContextCompactionMiddleware(Middleware):
         get_sb = getattr(agent_state, "get_sandbox", None)  # noqa: B009
         if not callable(get_sb):
             return False
-        try:
-            from nexau.archs.sandbox.base_sandbox import BaseSandbox
+        from nexau.archs.sandbox.base_sandbox import BaseSandbox
 
+        try:
             return isinstance(get_sb(), BaseSandbox)
-        except Exception:
-            return False
+        except Exception as exc:
+            # Operational failure accessing sandbox must NOT silently disable archiving.
+            raise ArchiveError(f"Sandbox access failed while checking archive requirement: {exc}") from exc
 
     def _maybe_archive_compaction(
         self,

@@ -146,13 +146,13 @@ class ToolResultCompaction:
             else:
                 iterations_to_protect = iterations
 
-            # Collect indices of messages in protected iterations
+            # Collect indices of messages in protected iterations in O(N) via identity map.
+            msg_id_to_index = {id(messages[i]): i for i in range(start_idx, len(messages))}
             for iteration_msgs in iterations_to_protect:
                 for msg in iteration_msgs:
-                    for i in range(start_idx, len(messages)):
-                        if messages[i] is msg:
-                            protected_indices.add(i)
-                            break
+                    idx = msg_id_to_index.get(id(msg))
+                    if idx is not None:
+                        protected_indices.add(idx)
 
         # micro-compact: 构建 tool_use_id → tool_name 映射，用于 compactable_tools 过滤
         tool_use_id_to_name: dict[str, str] = {}
@@ -169,7 +169,7 @@ class ToolResultCompaction:
             msg = messages[i]
             if msg.role == Role.TOOL and i not in protected_indices:
                 for block in msg.content:
-                    if isinstance(block, ToolResultBlock):
+                    if isinstance(block, ToolResultBlock) and not block.outcome_unknown:
                         should_compact_block = True
                         if self.compactable_tools is not None:
                             tool_name = tool_use_id_to_name.get(block.tool_use_id, "")

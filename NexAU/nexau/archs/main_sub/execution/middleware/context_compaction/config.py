@@ -45,14 +45,20 @@ class CompactionConfig(BaseModel):
     compaction_strategy: Literal["llm_summary", "sliding_window", "tool_result_compaction"] = "tool_result_compaction"
 
     # Shared Settings (used by both strategies)
-    keep_iterations: int = 3  # Number of recent iterations to keep uncompacted
+    keep_iterations: int = 3  # Used in fixed_iterations mode and tool_result_compaction; ignored in token_budget mode
     keep_user_rounds: int = 0  # Number of recent user rounds to keep uncompacted (0 = disabled)
+
+    # Adaptive token-budgeted retention (used by llm_summary when retention_mode="token_budget")
+    retention_mode: Literal["fixed_iterations", "token_budget"] = "fixed_iterations"
+    retained_tail_ratio: float = 0.12
+    safety_margin_ratio: float = 0.05
 
     # micro-compact: tool_result_compaction 工具类型过滤
     compactable_tools: list[str] | None = None
 
     # Summary LLM overrides
     summary_llm_config: dict[str, Any] | None = None
+    summary_reasoning_effort: str | None = None
 
     # Legacy flat summary settings (still supported for backward compatibility)
     summary_model: str | None = None
@@ -80,6 +86,10 @@ class CompactionConfig(BaseModel):
         """Validate config and resolve prompt paths."""
         if "keep_iterations" in self.model_fields_set and self.keep_user_rounds > 0:
             raise ValueError("Cannot set both keep_iterations and keep_user_rounds")
+        if not (0.01 <= self.retained_tail_ratio <= 0.8):
+            raise ValueError(f"retained_tail_ratio must be in [0.01, 0.8], got {self.retained_tail_ratio}")
+        if not (0.0 <= self.safety_margin_ratio < 0.5):
+            raise ValueError(f"safety_margin_ratio must be in [0.0, 0.5), got {self.safety_margin_ratio}")
 
         if self.compaction_strategy == "sliding_window":
             warnings.warn(

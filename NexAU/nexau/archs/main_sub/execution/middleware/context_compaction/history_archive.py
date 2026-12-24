@@ -434,15 +434,14 @@ class HistoryArchiveWriter:
     def _scan_transcript(sandbox: BaseSandbox, archive_dir: str) -> tuple[int, int]:
         """Scan existing transcript.jsonl boundaries to recover (next_round, total_archived)."""
         path = sandbox.join_path(archive_dir, TRANSCRIPT_FILENAME)
-        try:
-            if not sandbox.file_exists(path):
-                return 1, 0
-            res = sandbox.read_file(path, encoding="utf-8", binary=False)
-            if res.status != SandboxStatus.SUCCESS or not isinstance(res.content, str):
-                return 1, 0
-        except Exception as exc:
-            logger.warning("[HistoryArchiveWriter] scan_transcript failed: %s", exc)
+        if not sandbox.file_exists(path):
             return 1, 0
+        try:
+            res = sandbox.read_file(path, encoding="utf-8", binary=False)
+        except Exception as exc:
+            raise ArchiveError(f"Failed reading existing archive {path}: {exc}") from exc
+        if res.status != SandboxStatus.SUCCESS or not isinstance(res.content, str):
+            raise ArchiveError(f"Existing archive unreadable at {path}: status={res.status}")
 
         max_round = 0
         total = 0
@@ -544,7 +543,8 @@ class HistoryArchiveWriter:
                 after_size = transcript.stat().st_size
                 if written != len(encoded) or after_size < prev_size + len(encoded):
                     raise ArchiveError(
-                        f"Archive append verification failed: prev={prev_size}, wrote={written}, expected={len(encoded)}, after={after_size}"
+                        f"Archive append verification failed: "
+                        f"prev={prev_size}, wrote={written}, expected={len(encoded)}, after={after_size}"
                     )
 
                 self._next_round = round_num + 1

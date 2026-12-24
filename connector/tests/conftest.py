@@ -63,6 +63,9 @@ def mock_llm_offline_environment():
         with respx.mock(assert_all_called=False) as respx_mock:
             respx_mock.post("http://mock/chat/completions").mock(side_effect=mock_chat_handler)
             respx_mock.get("http://mock/models").mock(return_value=httpx.Response(200, json={"data": []}))
+            # Allow local loopback test servers (e.g., scripted HTTP models) while keeping external calls blocked.
+            respx_mock.route(host="127.0.0.1").pass_through()
+            respx_mock.route(host="localhost").pass_through()
             yield
     else:
         yield

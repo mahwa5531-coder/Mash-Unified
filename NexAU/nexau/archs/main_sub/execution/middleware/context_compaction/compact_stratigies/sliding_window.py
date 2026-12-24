@@ -26,6 +26,7 @@ from nexau.core.messages import Message, Role, TextBlock, ToolUseBlock
 
 from .....utils.token_counter import TokenCounter
 from ..llm_config_utils import normalize_summary_llm_overrides, resolve_summary_llm_config
+from ..retention import compute_budget_snapshot, plan_adaptive_retention
 
 if TYPE_CHECKING:
     from nexau.archs.main_sub.agent_context import GlobalStorage
@@ -117,6 +118,10 @@ class SlidingWindowCompaction:
         compact_prompt_path: str | None = None,
         token_counter: TokenCounter | None = None,
         retry_attempts: int = 3,
+        retention_mode: str = "fixed_iterations",
+        retained_tail_ratio: float = 0.12,
+        safety_margin_ratio: float = 0.05,
+        summary_reasoning_effort: str | None = None,
     ):
         """Initialize sliding window compaction.
 
@@ -158,6 +163,13 @@ class SlidingWindowCompaction:
         self.max_context_tokens = max_context_tokens
         self.token_counter = token_counter or TokenCounter()
         self.retry_attempts = retry_attempts
+        self.retention_mode = retention_mode
+        self.retained_tail_ratio = retained_tail_ratio
+        self.safety_margin_ratio = safety_margin_ratio
+        self.summary_reasoning_effort = summary_reasoning_effort
+        self._reserved_output_tokens = 0
+        self._tool_schema_tokens = 0
+        self._provider_usage_tokens: int | None = None
 
         # Initialize summary runtime configuration.
         self.summary_llm_config_overrides = normalize_summary_llm_overrides(
@@ -226,11 +238,26 @@ class SlidingWindowCompaction:
             self.max_context_tokens = max_context_tokens
         self._refresh_llm_runtime()
 
+    def set_runtime_budget(
+        self,
+        *,
+        reserved_output_tokens: int = 0,
+        tool_schema_tokens: int = 0,
+        provider_usage_tokens: int | None = None,
+    ) -> None:
+        """Update route-aware budget inputs before adaptive retention planning."""
+        self._reserved_output_tokens = max(0, int(reserved_output_tokens))
+        self._tool_schema_tokens = max(0, int(tool_schema_tokens))
+        self._provider_usage_tokens = (
+            int(provider_usage_tokens) if provider_usage_tokens is not None and provider_usage_tokens > 0 else None
+        )
+
     def _resolve_summary_llm_config(self) -> LLMConfig:
         try:
             return resolve_summary_llm_config(
                 base_llm_config=self._base_llm_config,
                 summary_overrides=self.summary_llm_config_overrides,
+                summary_reasoning_effort=self.summary_reasoning_effort,
             )
         except ValueError as exc:
             if self.summary_llm_config_overrides:
@@ -292,15 +319,40 @@ class SlidingWindowCompaction:
             groups = self._group_into_iterations(messages[start_idx:])
             keep_count = self.keep_iterations
             group_name = "iterations"
-        if len(groups) <= keep_count:
-            return None
 
-        groups_to_compress = groups[:-keep_count]
-        groups_to_keep = groups[-keep_count:]
         pinned_user_msg = next(
             (msg for group in reversed(groups) for msg in reversed(group) if msg.role == Role.USER and not msg.metadata.get("isSummary")),
             None,
         )
+
+        if self.retention_mode == "token_budget" and self.keep_user_rounds == 0 and self.max_context_tokens:
+            budget = compute_budget_snapshot(
+                effective_context_window=self.max_context_tokens,
+                reserved_output_tokens=self._reserved_output_tokens,
+                safety_margin_ratio=self.safety_margin_ratio,
+                estimated_prompt_tokens=self.token_counter.count_tokens(messages),
+                provider_usage_tokens=self._provider_usage_tokens,
+                tool_schema_tokens=self._tool_schema_tokens,
+            )
+            plan = plan_adaptive_retention(
+                groups,
+                token_counter=self.token_counter,
+                usable_input_budget=budget.usable_input_budget,
+                retained_tail_ratio=self.retained_tail_ratio,
+                min_keep_groups=1,
+                pinned_user_msg=pinned_user_msg,
+            )
+            if not plan.groups_to_compress:
+                return None
+            groups_to_compress = plan.groups_to_compress
+            groups_to_keep = plan.groups_to_keep
+            group_name = "adaptive_iterations"
+        else:
+            if len(groups) <= keep_count:
+                return None
+            groups_to_compress = groups[:-keep_count]
+            groups_to_keep = groups[-keep_count:]
+
         all_compressed_messages: list[Message] = []
         if self.keep_system and messages and messages[0].role == Role.SYSTEM:
             all_compressed_messages.append(messages[0])

@@ -39,7 +39,11 @@ def create_compaction_strategy(config: CompactionConfig) -> CompactionStrategy:
         return SlidingWindowCompaction(
             keep_iterations=config.keep_iterations,
             keep_user_rounds=config.keep_user_rounds,
+            retention_mode=config.retention_mode,
+            retained_tail_ratio=config.retained_tail_ratio,
+            safety_margin_ratio=config.safety_margin_ratio,
             summary_llm_config=config.summary_llm_config,
+            summary_reasoning_effort=config.summary_reasoning_effort,
             summary_model=config.summary_model,
             summary_base_url=config.summary_base_url,
             summary_api_key=config.summary_api_key,

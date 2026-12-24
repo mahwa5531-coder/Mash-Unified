@@ -43,6 +43,7 @@ def resolve_summary_llm_config(
     *,
     base_llm_config: LLMConfig | None,
     summary_overrides: dict[str, Any],
+    summary_reasoning_effort: str | None = None,
 ) -> LLMConfig:
     """Resolve the effective summary runtime config.
 
@@ -50,6 +51,8 @@ def resolve_summary_llm_config(
     - If ``summary_llm_config`` (or legacy flat summary fields) is provided, use it
       as the full summary runtime without inheriting fields from the agent model.
     - If no summary override is provided, reuse the agent/runtime LLM config.
+    - If ``summary_reasoning_effort`` is provided, apply it only to the summary
+      LLMConfig without mutating ``base_llm_config``.
     """
     if summary_overrides:
         missing = [key for key in ("model", "base_url", "api_key") if not summary_overrides.get(key)]
@@ -60,12 +63,18 @@ def resolve_summary_llm_config(
 
         explicit_kwargs = dict(summary_overrides)
         explicit_kwargs.setdefault("api_type", "openai_chat_completion")
+        if summary_reasoning_effort is not None and "reasoning_effort" not in explicit_kwargs:
+            explicit_kwargs["reasoning_effort"] = summary_reasoning_effort
         return LLMConfig(**explicit_kwargs)
 
     if base_llm_config is None:
         raise ValueError(
             "LLM configuration is required for context compaction summarization. Provide agent llm_config or set summary_llm_config."
         )
+
+    extra_params = dict(base_llm_config.extra_params)
+    if summary_reasoning_effort is not None:
+        extra_params["reasoning_effort"] = summary_reasoning_effort
 
     return LLMConfig(
         model=base_llm_config.model,
@@ -82,5 +91,5 @@ def resolve_summary_llm_config(
         stream=base_llm_config.stream,
         additional_drop_params=base_llm_config.additional_drop_params,
         api_type=base_llm_config.api_type,
-        **base_llm_config.extra_params,
+        **extra_params,
     )
