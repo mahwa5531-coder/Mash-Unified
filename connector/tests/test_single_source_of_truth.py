@@ -87,6 +87,7 @@ def test_main_agent_summary_and_tool_output_configuration(monkeypatch):
     outputs = next(m for m in middlewares if isinstance(m, LongToolOutputMiddleware))
     strategy = compaction.compaction_strategy
     assert isinstance(strategy, SlidingWindowCompaction)
+    assert strategy.retention_mode == "token_budget"
     assert strategy.keep_iterations == 3
     assert compaction.emergency_compact_enabled
     trigger = compaction.trigger_strategy
@@ -101,14 +102,19 @@ def test_main_agent_summary_and_tool_output_configuration(monkeypatch):
         question = f"Question {i}" + (" supporting evidence" * 500 if i == 0 else "")
         messages.append(Message(role=Role.USER, content=[TextBlock(text=question)]))
         messages.append(Message(role=Role.ASSISTANT, content=[TextBlock(text=f"Answer {i}")]))
+    # Under a realistic tight budget (so Question 0 exceeds the 12% tail), token_budget compresses Question 0.
+    strategy.max_context_tokens = 16000
     with patch.object(strategy, "_generate_summary_safe", return_value="Earlier work summary"):
         result = strategy.compact(messages)
     assert result[0] == messages[0]
-    assert result[-5:] == messages[-5:]
-    assert result[-6].id == messages[-6].id
-    assert "Question 1" in result[-6].content[0].text
+    assert result[-1] == messages[-1]
     assert any(
         isinstance(block, TextBlock) and "Earlier work summary" in block.text
+        for message in result
+        for block in message.content
+    )
+    assert any(
+        isinstance(block, TextBlock) and "Question 3" in block.text
         for message in result
         for block in message.content
     )

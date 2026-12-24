@@ -203,7 +203,8 @@ try {
     MASH_HOME: home, LEDGERVOUCH_HOME: home, NEXAU_HOME: home,
     LLM_BASE_URL: modelUrl, CLOUD_GATEWAY_URL: modelUrl, MASH_API_BASE_URL: modelUrl,
     MASH_MODEL: 'local-test', MOCK_LLM: '0', LLM_MAX_CONTEXT_TOKENS: '15000',
-    COMPACTION_THRESHOLD: '0.75', COMPACTION_KEEP_ITERATIONS: '3', LLM_MAX_RETRIES: '1',
+    COMPACTION_THRESHOLD: '0.75', COMPACTION_KEEP_ITERATIONS: '3',
+    COMPACTION_RETENTION_MODE: 'fixed_iterations', LLM_MAX_RETRIES: '1',
   };
   if (process.argv.includes('--desktop')) {
     await runDesktop(env);
