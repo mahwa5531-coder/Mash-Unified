@@ -304,8 +304,11 @@ export async function streamQuery(
           chunk = await reader.read();
           inNetworkPhase = false;
         } catch (err) {
-          inNetworkPhase = false;
-          if (terminalReceived) break;
+          if (terminalReceived) {
+            inNetworkPhase = false;
+            break;
+          }
+          // Keep inNetworkPhase=true so the outer catch classifies stream-read TypeErrors as reconnectable.
           throw err;
         }
         const { done, value } = chunk;

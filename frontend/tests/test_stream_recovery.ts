@@ -126,6 +126,33 @@ async function main() {
     assert.deepEqual(retrySources, ['provider']);
     assert.equal(retryMetas[0]?.maxAttempts, 7);
 
+    // A mid-stream reader.read() TypeError with a non-"fetch" message must still reconnect.
+    let readErrCalls = 0;
+    globalThis.fetch = (async () => {
+      readErrCalls += 1;
+      if (readErrCalls === 1) {
+        let sent = false;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(encoder.encode(frameForRetry({ type: 'TEXT_MESSAGE_CONTENT', delta: 'part', stream_seq: 1 })));
+            } else {
+              controller.error(new TypeError('Simulated connection interruption'));
+            }
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      return new Response(frameForRetry({ type: 'TEXT_MESSAGE_CONTENT', delta: 'rest', stream_seq: 2 }) + 'data: [DONE]\n\n', { status: 200 });
+    }) as typeof fetch;
+    const readErrTokens: string[] = [];
+    await streamQuery('session-reader-typeerror', 'hello', {
+      onToken: (t) => readErrTokens.push(t),
+    }, { client_request_id: 'reader-err-run' });
+    assert.equal(readErrCalls, 2);
+    assert.deepEqual(readErrTokens, ['part', 'rest']);
+
     // Retry-After: 0 on 503 should reconnect immediately without waiting exponential backoff.
     let retryAfterCalls = 0;
     const retryAfterStart = Date.now();
