@@ -5,7 +5,6 @@ import { Loader2, ExternalLink, AlertCircle, Check, FileSpreadsheet } from 'luci
 import { BASE_URL, safeFetch } from '@/services/client';
 import { extractResponseSignature, getRemoteFileSignature, subscribeFocusRefresh } from '@/services/files';
 import { FluentExcelLogo } from '@/primitives/FileLogos';
-import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { cn } from '@/lib/utils';
 import { ExcelViewer } from './ExcelViewer';
 
@@ -27,7 +26,6 @@ export function ExcelViewerCard({
   sessionId,
   sessionQuery = '',
 }: ExcelViewerCardProps) {
-  const isDark = useIsDarkMode();
   const [arrayBuffer, setArrayBuffer] = useState<ArrayBuffer | null>(null);
   const [isLoadingFile, setIsLoadingFile] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -260,7 +258,8 @@ export function ExcelViewerCard({
           <ExcelViewer
             file={arrayBuffer}
             fileName={displayName}
-            isDark={isDark}
+            // ponytail: keep faithful light workbook palette so dark-mode contrast rewriting never turns text white on pastel fills; revisit if upstream separates cell vs chrome themes.
+            isDark={false}
             readOnly={true}
             allowResizeInReadOnly={true}
             onOpenExternal={handleOpenInExcel}
