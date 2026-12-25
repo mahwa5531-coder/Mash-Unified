@@ -206,8 +206,9 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, async () => {
   console.log(`Mock server running at http://127.0.0.1:${PORT}`);
 
+  let browser;
   try {
-    const browser = await chromium.launch({
+    browser = await chromium.launch({
       headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox']
     });
@@ -278,14 +279,15 @@ server.listen(PORT, async () => {
     // 3. SHEET SWITCHING IN MAXIMIZED VIEW
     console.log('Clicking General_Ledger tab in maximized view...');
     const glTab = page.locator('button:has-text("General_Ledger"), div:has-text("General_Ledger")').last();
-    if (await glTab.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await glTab.click();
-      await page.waitForTimeout(2000);
-
-      const glScreenshotPath = path.join(ARTIFACT_DIR, 'mash_real_excel_general_ledger_sheet.png');
-      await page.screenshot({ path: glScreenshotPath });
-      console.log(`Saved: ${glScreenshotPath}`);
+    if (!(await glTab.isVisible({ timeout: 4000 }).catch(() => false))) {
+      throw new Error('Expected General_Ledger sheet tab was not visible');
     }
+    await glTab.click();
+    await page.waitForTimeout(2000);
+
+    const glScreenshotPath = path.join(ARTIFACT_DIR, 'mash_real_excel_general_ledger_sheet.png');
+    await page.screenshot({ path: glScreenshotPath });
+    console.log(`Saved: ${glScreenshotPath}`);
 
     // 4. OPEN USER'S REAL WORKBOOK FROM DOWNLOADS: Bike Sales Project.xlsx
     console.log('Opening Bike Sales Project.xlsx in maximized view...');
@@ -300,11 +302,11 @@ server.listen(PORT, async () => {
     console.log(`Saved: ${bikeScreenshotPath}`);
 
     console.log('All real Excel viewer screenshots captured successfully!');
-    await browser.close();
   } catch (err) {
     console.error('Error during capture:', err);
+    process.exitCode = 1;
   } finally {
+    await browser?.close().catch(() => {});
     server.close();
-    process.exit(0);
   }
 });

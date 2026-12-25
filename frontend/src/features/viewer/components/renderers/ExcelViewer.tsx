@@ -76,6 +76,14 @@ export function ExcelViewer({
         maxFileSizeBytes={50 * 1024 * 1024}
         className="w-full h-full"
         height={height}
+        renderScroller={({ children, viewportProps }) => (
+          <div
+            {...viewportProps}
+            className={`${viewportProps.className || ''} custom-scrollbar`.trim()}
+          >
+            {children}
+          </div>
+        )}
         fileTooLargeState={(props) => (
           <div className="flex flex-col items-center justify-center p-8 text-center h-full select-none font-sans">
             <div className="w-10 h-10 rounded-xl bg-zinc-200/70 dark:bg-white/[0.05] border border-zinc-300/60 dark:border-white/[0.08] flex items-center justify-center text-zinc-500 dark:text-zinc-400 mb-2.5 shadow-2xs">
