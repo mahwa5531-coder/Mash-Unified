@@ -41,6 +41,14 @@ def _is_visual_file(file_path: str) -> bool:
     return Path(file_path).suffix.lower() in VISUAL_EXTENSIONS
 
 
+_TABULAR_PREVIEW_NOTICE = (
+    "\n\n> **NOTE — Phase 1 Preview Only:** This Markdown rendering is an initial reconnaissance view "
+    "to inspect sheets, columns, and sample rows. Do NOT treat it as authoritative for exact cell/row "
+    "positions, totals, formulas, or final audit figures. Always verify directly against the source "
+    "file using Python (`openpyxl` / `pandas` / `duckdb`) before citing exact coordinates or values."
+)
+
+
 def view_file(
     AbsolutePath: str | None = None,
     file_path: str | None = None,
@@ -160,7 +168,7 @@ def view_file(
             sheet_name=sheet_name,
         )
         return {
-            "content": parsed_md,
+            "content": parsed_md + _TABULAR_PREVIEW_NOTICE,
             "returnDisplay": f"Read Excel workbook ({ext}): {Path(target_path).name}",
         }
 
@@ -182,7 +190,7 @@ def view_file(
             session_id=sess_id,
         )
         return {
-            "content": parsed_md,
+            "content": parsed_md + _TABULAR_PREVIEW_NOTICE,
             "returnDisplay": f"Read CSV dataset ({ext}): {Path(target_path).name}",
         }
 
