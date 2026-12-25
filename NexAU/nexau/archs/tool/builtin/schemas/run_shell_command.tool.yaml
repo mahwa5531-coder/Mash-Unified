@@ -2,11 +2,12 @@ type: tool
 name: run_shell_command
 formatter: nexau.archs.tool.formatters.shell:format_run_shell_command_output
 description: >-
-  Executes a shell command on the system (Windows PowerShell).
+  Executes a shell command in the workspace (Windows PowerShell 5.1, not PowerShell 7+/pwsh and not bash).
+  - Stateless session: Each command runs in a new session (working directory changes and environment variables do not persist across calls). Pass `cwd` instead of using `cd`.
+  - Syntax & chaining: Do NOT use `&&` or `||` command chaining (use `;` and check `$LASTEXITCODE` or `$?`). Do NOT assume POSIX utilities or flags (`head -n`, `tail -n`, `rm -rf`, `grep`, etc.); use PowerShell cmdlets and syntax instead.
   - Synchronous execution: Runs foreground commands and returns stdout/stderr.
-  - Background execution: If a command is long-running or needs to keep running (e.g. servers, long batch jobs), set `is_background: true`. Returns a background task PID immediately so you can continue other work without freezing.
-  - Timeout / Timer: To set a time limit, pass `timeout_ms` (in milliseconds, e.g. 10000 for 10s). Defaults to 600000 (10 minutes).
-  - Syntax note: In PowerShell, use ';' to separate statements. Do NOT use '&&' or '||'. Never use 'cd'.
+  - Background execution: If a command is long-running or needs to keep running (e.g. servers, long batch jobs), set `is_background: true`. Returns a background task PID immediately so you can continue other work without polling or setting manual timers.
+  - Timeout: Pass `timeout_ms` (in milliseconds, e.g. 10000 for 10s). Defaults to 600000 (10 minutes).
 input_schema:
   type: object
   properties:
