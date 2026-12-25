@@ -3,12 +3,12 @@ name: statutory_audit
 metadata:
   author: NexAU
   version: "3.0"
-description: "Master ICAI and Companies Act 2013 Indian Statutory Audit Guide. Contains 72 specialized audit procedure skills across 17 audit cycles (Planning, Revenue, Procurement, Inventory, Fixed Assets, Cash and Bank, Investments, Borrowings, Equity, Journal Entries, Payroll, Tax, Provisions, Related Parties, CARO 2020, and Audit Opinions)."
+description: "Master ICAI and Companies Act 2013 Indian Statutory Audit Guide. Contains 73 specialized audit procedure skills across 17 audit cycles (Planning, Revenue, Procurement, Inventory, Fixed Assets, Cash and Bank, Investments, Borrowings, Equity, Journal Entries, Payroll, Tax, Provisions, Related Parties, CARO 2020, and Audit Opinions)."
 ---
 
 # Indian Statutory Audit Master Skills Catalog
 
-This directory contains 72 specialized statutory audit skills aligned with ICAI Standards on Auditing (SA 200–700), Companies Act 2013, CARO 2020, Schedule III, and Ind AS / AS frameworks.
+This directory contains 73 specialized statutory audit skills aligned with ICAI Standards on Auditing (SA 200–700), Companies Act 2013, CARO 2020, Schedule III, and Ind AS / AS frameworks.
 
 ## How to Use These Audit Skills
 When performing an audit procedure for a specific cycle, retrieve the relevant procedure via `audit_skill_tool(action="get_skill", skill_name="...")` (or browse with `get_guide` / `search_skills`) to review testing objectives, required inputs, substantive steps, ICAI standard references, and working paper expectations.

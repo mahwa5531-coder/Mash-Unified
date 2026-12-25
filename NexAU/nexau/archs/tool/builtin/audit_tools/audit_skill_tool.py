@@ -11,7 +11,7 @@
 
 """Native Statutory Audit Skills Tool for NexAU.
 
-Enables on-demand retrieval of 72 Indian Statutory Audit skills across 17 domains:
+Enables on-demand retrieval of 73 Indian Statutory Audit skills across 17 domains:
 - SA Standards (ICAI Standards on Auditing)
 - CARO 2020 verification checklists
 - Companies Act 2013 Schedule III compliance

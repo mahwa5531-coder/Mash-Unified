@@ -4,7 +4,7 @@ description: |
   Master Statutory Audit Knowledge & Workflow Grounding Engine for Indian CA/CPA
   engagements.
 
-  Provides structured, standardized audit procedures across 72 procedures and
+  Provides structured, standardized audit procedures across 73 procedures and
   17 ICAI / Companies Act 2013 domains.
 
   `get_skill` retrieves the detailed methodology for a specific audit area,
