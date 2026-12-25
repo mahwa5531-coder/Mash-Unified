@@ -36,8 +36,8 @@ def _format_citations(sources: list[dict[str, str]]) -> str:
     lines = []
     for idx, src in enumerate(sources, 1):
         snippet = src["snippet"].replace("\n", " ")
-        if len(snippet) > 350:
-            snippet = snippet[:350] + "..."
+        if len(snippet) > 500:
+            snippet = snippet[:500] + "..."
         lines.append(f"[{idx}] {src['title']} ({src['url']})\n    {snippet}")
     return "\n\n".join(lines) if lines else "No relevant web results found."
 
@@ -77,7 +77,7 @@ def duckduckgo_web_search(
     Args:
         query: Search query string.
         domain: Optional domain to restrict results (e.g., 'arxiv.org', 'github.com').
-        num_results: Maximum number of results to return (clamped to 1..20, default 4).
+        num_results: Maximum number of results to return (clamped to 1..20, default 8).
     """
     raw_query = query if query is not None else (kwargs.get("Query") or kwargs.get("search_query") or kwargs.get("q") or "")
     clean_query = str(raw_query).strip()
@@ -104,11 +104,11 @@ def duckduckgo_web_search(
         else clean_query
     )
 
-    raw_count = num_results if num_results is not None else (kwargs.get("limit") or kwargs.get("max_results") or 4)
+    raw_count = num_results if num_results is not None else (kwargs.get("limit") or kwargs.get("max_results") or 8)
     try:
         max_count = max(1, min(int(raw_count), 20))
     except (TypeError, ValueError):
-        max_count = 4
+        max_count = 8
 
     try:
         raw_results = _search_with_retry(effective_query, max_count)
