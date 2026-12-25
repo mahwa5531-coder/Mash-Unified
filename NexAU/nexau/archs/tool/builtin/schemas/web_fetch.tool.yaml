@@ -8,7 +8,7 @@ description: |
   (3) inspecting specific webpage details found during search,
   (4) speed is important, or
   (5) no visual interaction needed.
-  Converts HTML to markdown. No JavaScript execution, no authentication.
+  No authentication. Falls back to the local sandboxed Electron browser (with JavaScript rendering) if direct HTTP returns very little content (< 120 chars).
 
 input_schema:
   type: object

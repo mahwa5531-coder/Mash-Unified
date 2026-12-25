@@ -5,7 +5,7 @@ description: |
 
   - Text & Code: 1-indexed `start_line`/`end_line` (up to 800 lines or 46KB per call; defaults to first 100 lines). Use `content_offset` to paginate beyond 46KB.
   - PDFs (.pdf): Hybrid text/visual extraction (up to 10 pages per call via `start_line`/`end_line`, e.g. 1-10, 11-20). Digital PDFs return extracted text; scanned/image PDFs return page images for visual reading.
-  - Spreadsheets (.xlsx, .xls, .csv, .tsv): Renders a Markdown preview; pass `sheet_name` for a specific Excel sheet.
+  - Spreadsheets (.xlsx, .xls, .csv, .tsv): Renders a Phase-1 Markdown reconnaissance preview only; pass `sheet_name` for a specific Excel sheet. Do not rely on preview positions/formatting for final figures — verify exact coordinates and totals in Python (`openpyxl`/`pandas`/`duckdb`).
   - Images & Directories: Images are returned visually; directories list child entries.
   - Unsupported binary/archive/Office formats (e.g. .docx, .pptx, .parquet, .sqlite, .zip): Use `run_shell_command` instead.
 
