@@ -144,11 +144,11 @@ export function getDefaultCalloutIcon(status?: string, variant: AuditCalloutVari
   if (norm === 'TIP' || norm === 'HINT') return <Lightbulb size={13.5} className="shrink-0 text-amber-500 dark:text-amber-400" />;
   if (norm === 'QUESTION') return <HelpCircle size={13.5} className="shrink-0 text-purple-500 dark:text-purple-400" />;
   if (norm === 'TODO') return <ListTodo size={13.5} className="shrink-0 text-amber-500 dark:text-amber-400" />;
-  if (norm === 'BUG' || norm === 'ERROR' || norm === 'FAIL' || norm === 'EXCEPTION') return <Bug size={13.5} className="shrink-0 text-red-500 dark:text-red-400" />;
+  if (norm === 'BUG' || norm === 'ERROR') return <Bug size={13.5} className="shrink-0 text-red-500 dark:text-red-400" />;
   if (variant === 'danger') return <AlertOctagon size={13.5} className="shrink-0 text-red-500 dark:text-red-400" />;
   if (variant === 'warning') return <AlertTriangle size={13.5} className="shrink-0 text-amber-500 dark:text-amber-400" />;
   if (variant === 'success') return <CheckCircle2 size={13.5} className="shrink-0 text-emerald-500 dark:text-emerald-400" />;
-  if (variant === 'neutral') return <HelpCircle size={13.5} className="shrink-0 text-zinc-500 dark:text-zinc-400" />;
+  if (variant === 'neutral') return <Info size={13.5} className="shrink-0 text-zinc-500 dark:text-zinc-400" />;
   return <Info size={13.5} className="shrink-0 text-blue-500 dark:text-blue-400" />;
 }
 
@@ -174,7 +174,7 @@ export function AuditCallout({
   const normalizedStatus = status?.toUpperCase().trim();
   const variant: AuditCalloutVariant =
     propVariant ||
-    (normalizedStatus ? STATUS_VARIANT_MAP[normalizedStatus] || 'info' : 'neutral');
+    (normalizedStatus ? STATUS_VARIANT_MAP[normalizedStatus] || 'neutral' : 'neutral');
 
   const config = VARIANT_CONFIG[variant] || VARIANT_CONFIG.info;
   const displayIcon = icon || ((status || title) ? getDefaultCalloutIcon(normalizedStatus, variant) : null);
@@ -191,7 +191,7 @@ export function AuditCallout({
     >
       {status ? (
         <div className="flex items-center gap-2 mb-2 select-none min-h-[20px] pb-0.5">
-          <span className={cn("inline-flex items-center gap-1.5 text-[11.5px] font-bold tracking-wider uppercase", config.titleColor)}>
+          <span className={cn("inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap text-[11.5px] font-bold tracking-wider uppercase", config.titleColor)}>
             {displayIcon}
             <span>{status}</span>
           </span>

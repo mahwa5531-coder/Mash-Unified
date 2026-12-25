@@ -44,8 +44,42 @@ export function extractText(nodes: any): string {
   if (!nodes) return '';
   if (typeof nodes === 'string') return nodes;
   if (Array.isArray(nodes)) return nodes.map(extractText).join('');
+  if (React.isValidElement(nodes)) {
+    const tag = typeof nodes.type === 'string' ? nodes.type : '';
+    const inner = extractText((nodes.props as any)?.children);
+    return tag === 'p' || tag === 'div' || tag === 'li' ? `${inner}\n` : tag === 'br' ? '\n' : inner;
+  }
   if (nodes.props && nodes.props.children) return extractText(nodes.props.children);
   return '';
+}
+
+function stripTrailingCite(node: any, citeText: string, state = { stripped: false }): any {
+  if (!node || state.stripped) return node;
+  if (typeof node === 'string') {
+    const escaped = citeText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const reg = new RegExp(`\\s*(?:—|--)\\s*${escaped}\\s*$`);
+    if (reg.test(node)) {
+      state.stripped = true;
+      return node.replace(reg, '');
+    }
+    return node;
+  }
+  if (Array.isArray(node)) {
+    const next = [...node];
+    for (let i = next.length - 1; i >= 0; i--) {
+      next[i] = stripTrailingCite(next[i], citeText, state);
+      if (state.stripped) break;
+    }
+    return next.filter((c) => c !== '' && c !== null && c !== undefined);
+  }
+  if (React.isValidElement(node) && (node.props as any)?.children) {
+    const cleaned = stripTrailingCite((node.props as any).children, citeText, state);
+    if (state.stripped && (cleaned === '' || (Array.isArray(cleaned) && cleaned.length === 0))) {
+      return null;
+    }
+    return state.stripped ? React.cloneElement(node as React.ReactElement<any>, {}, cleaned) : node;
+  }
+  return node;
 }
 
 /**
@@ -74,14 +108,16 @@ export function CalloutBlockquote({ children }: { children?: React.ReactNode }) 
 
   // 2. Standard blockquote with optional citation extraction (— Author / Ref)
   let citeText: string | undefined = undefined;
-  const citeMatch = rawText.match(/(?:—|--)\s*([A-Za-z0-9\s,.'"-]+)$/);
+  let bodyChildren = children;
+  const citeMatch = rawText.trimEnd().match(/(?:—|--)\s*([A-Za-z0-9\s,.'"-()§/]+)$/);
   if (citeMatch) {
     citeText = citeMatch[1].trim();
+    bodyChildren = stripTrailingCite(children, citeText);
   }
 
   return (
     <AuditCallout cite={citeText}>
-      {children}
+      {bodyChildren}
     </AuditCallout>
   );
 }
