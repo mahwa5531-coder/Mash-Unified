@@ -1,6 +1,6 @@
 // In-flight tool calls, args buffering, cleanup, and approval manager (<250 LOC).
 
-import type { Message, ToolCall, ExecutionStep } from '@/types/chat';
+import { CLEAR_RETRY_STATE, type Message, type RetryMeta, type RetrySource, type ToolCall, type ExecutionStep } from '@/types/chat';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { findTargetAssistantIdx, sessionStore, notifyStoreListeners } from '../state/sessionStore';
 
@@ -155,7 +155,7 @@ export function updateAssistantToolsAndSteps(
       toolAction: toolCall.toolAction,
     });
   }
-  next[idx] = { ...next[idx], tools, steps, retryAttempt: undefined, thinkingDurationSeconds: thinkingDuration ?? next[idx].thinkingDurationSeconds };
+  next[idx] = { ...next[idx], tools, steps, ...CLEAR_RETRY_STATE, thinkingDurationSeconds: thinkingDuration ?? next[idx].thinkingDurationSeconds };
   return next;
 }
 
@@ -245,7 +245,7 @@ export function createStreamCallbacks(
     onUpdateMessages: (msgs: Message[]) => void;
     onStreamError: (errText: string, errId?: string) => void;
     onToolCallRender: () => void;
-    onRetryAttempt?: (attempt: number) => void;
+    onRetryAttempt?: (attempt: number, source?: RetrySource, meta?: RetryMeta) => void;
   }
 ) {
   const resolveTurnId = (s: { activeTurnId: string | null }) => handlers.turnId ?? s.activeTurnId;
@@ -335,7 +335,7 @@ export function createStreamCallbacks(
         handlers.onToolCallRender();
       }
     },
-    onRetryAttempt: (attempt: number, source: 'provider' | 'connection' = 'connection') => {
+    onRetryAttempt: (attempt: number, source: RetrySource = 'connection', meta?: RetryMeta) => {
       const s = sessionStore.get(activeSid);
       if (!s) return;
       // Only a new provider attempt replaces its uncommitted output.
@@ -347,7 +347,14 @@ export function createStreamCallbacks(
       if (idx >= 0) {
         const next = [...s.chatMessages];
         const target = { ...next[idx] };
-        target.retryAttempt = attempt > 0 ? attempt : undefined;
+        if (attempt > 0) {
+          target.retryAttempt = attempt;
+          target.retrySource = source;
+          target.retryMaxAttempts = meta?.maxAttempts;
+          target.retryPhase = meta?.phase;
+        } else {
+          Object.assign(target, CLEAR_RETRY_STATE);
+        }
         if (source === 'provider' && attempt > 0) {
           // Provider retry initiated: strip partial uncommitted text step + any transient compaction pill and clear in-flight content
           if (Array.isArray(target.steps)) {
@@ -363,7 +370,7 @@ export function createStreamCallbacks(
         handlers.onUpdateMessages(s.chatMessages);
         notifyStoreListeners();
       }
-      handlers.onRetryAttempt?.(attempt);
+      handlers.onRetryAttempt?.(attempt, source, meta);
     },
   };
 }

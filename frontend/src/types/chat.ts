@@ -40,6 +40,20 @@ export interface Step {
 }
 
 export type TurnStatus = 'running' | 'completed' | 'error' | 'aborted' | 'interrupted';
+export type RetrySource = 'provider' | 'connection';
+export type RetryPhase = 'waiting_for_network' | 'restarting_engine' | 'backoff' | 'connecting';
+
+export interface RetryMeta {
+  maxAttempts?: number;
+  phase?: RetryPhase;
+}
+
+export const CLEAR_RETRY_STATE = {
+  retryAttempt: undefined,
+  retrySource: undefined,
+  retryMaxAttempts: undefined,
+  retryPhase: undefined,
+} as const;
 
 /** UI-side execution step (streaming timeline entries inside a message). */
 export interface ExecutionStep {
@@ -79,6 +93,9 @@ export interface Message {
   error?: string;
   errorId?: string;
   retryAttempt?: number;
+  retrySource?: RetrySource;
+  retryMaxAttempts?: number;
+  retryPhase?: RetryPhase;
   sessionId?: string;
   thinkingDurationSeconds?: number;
   totalDurationSeconds?: number;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { sessionStore, findTargetAssistantIdx } from '../state/sessionStore';
-import type { Message } from '@/types/chat';
+import { CLEAR_RETRY_STATE, type Message } from '@/types/chat';
 
 interface UseSseBufferFlusherOptions {
   activeSessionIdRef: React.RefObject<string | null>;
@@ -115,7 +115,7 @@ export function useSseBufferFlusher({
         content: tokenDelta ? next[targetIdx].content + tokenDelta : next[targetIdx].content,
         thoughts: updatedThoughts,
         steps: currentSteps,
-        retryAttempt: undefined,
+        ...CLEAR_RETRY_STATE,
         thinkingDurationSeconds: s.thinkingDuration ?? next[targetIdx].thinkingDurationSeconds,
       };
       s.chatMessages = next;

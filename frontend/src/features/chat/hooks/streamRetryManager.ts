@@ -1,6 +1,6 @@
 // Disconnect recovery, retry reset, continue logic, and abort/error management (<250 LOC).
 
-import type { Message } from '@/types/chat';
+import { CLEAR_RETRY_STATE, type Message } from '@/types/chat';
 import { BASE_URL, safeFetch } from '@/services/client';
 import { markSessionViewed } from '@/services/sessions';
 import { streamQuery, type StreamProgress } from '@/services/stream';
@@ -18,13 +18,13 @@ export function prepareRetryMessages(
     const next = [...messages];
     const existingTurnId = next[targetIdx].turnId || activeTurnId || `turn_${startNow}_${Math.random().toString(36).slice(2, 6)}`;
     next[targetIdx] = {
-      role: 'assistant', turnId: existingTurnId, status: 'running', content: '', thoughts: [], tools: [], tasks: [], steps: [], error: undefined, retryAttempt: undefined, sessionId: activeSid, turnStartTime: startNow,
+      role: 'assistant', turnId: existingTurnId, status: 'running', content: '', thoughts: [], tools: [], tasks: [], steps: [], error: undefined, ...CLEAR_RETRY_STATE, sessionId: activeSid, turnStartTime: startNow,
     };
     return { updatedMessages: next, targetTurnId: existingTurnId };
   }
   const fallbackTurnId = activeTurnId || `turn_${startNow}_${Math.random().toString(36).slice(2, 6)}`;
   return {
-    updatedMessages: [...messages, { role: 'assistant', turnId: fallbackTurnId, status: 'running', content: '', thoughts: [], tools: [], tasks: [], steps: [], retryAttempt: undefined, sessionId: activeSid, turnStartTime: startNow }],
+    updatedMessages: [...messages, { role: 'assistant', turnId: fallbackTurnId, status: 'running', content: '', thoughts: [], tools: [], tasks: [], steps: [], ...CLEAR_RETRY_STATE, sessionId: activeSid, turnStartTime: startNow }],
     targetTurnId: fallbackTurnId,
   };
 }
@@ -34,7 +34,7 @@ export function prepareResumeMessages(messages: Message[], activeTurnId?: string
   const fallbackTurnId = activeTurnId || `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   if (targetIdx >= 0) {
     const next = [...messages];
-    next[targetIdx] = { ...next[targetIdx], status: 'running', error: undefined, errorId: undefined, retryAttempt: undefined };
+    next[targetIdx] = { ...next[targetIdx], status: 'running', error: undefined, errorId: undefined, ...CLEAR_RETRY_STATE };
     return { updatedMessages: next, targetTurnId: next[targetIdx].turnId || fallbackTurnId };
   }
   return { updatedMessages: messages, targetTurnId: fallbackTurnId };
@@ -106,7 +106,7 @@ export function applyStreamError(messages: Message[], activeTurnId: string | nul
       ...pruneTransientCompaction(next[idx]),
       status: 'error',
       error: errorText,
-      retryAttempt: undefined,
+      ...CLEAR_RETRY_STATE,
       totalDurationSeconds: elapsed ?? next[idx].totalDurationSeconds,
       ...(errorId ? { errorId } : {}),
     };
@@ -119,7 +119,7 @@ export function applyStreamAbort(messages: Message[], activeTurnId: string | nul
   const next = [...messages];
   const targetIdx = findTargetAssistantIdx(next, activeTurnId);
   if (targetIdx >= 0) {
-    next[targetIdx] = { ...pruneTransientCompaction(next[targetIdx]), status: 'aborted', retryAttempt: undefined, totalDurationSeconds: elapsed ?? next[targetIdx].totalDurationSeconds };
+    next[targetIdx] = { ...pruneTransientCompaction(next[targetIdx]), status: 'aborted', ...CLEAR_RETRY_STATE, totalDurationSeconds: elapsed ?? next[targetIdx].totalDurationSeconds };
   }
   return next;
 }
@@ -140,13 +140,13 @@ export function applyStreamCompletion(messages: Message[], activeTurnId: string 
     next[i] = {
       ...pruneTransientCompaction(m),
       status: terminalStatus,
-      retryAttempt: undefined,
+      ...CLEAR_RETRY_STATE,
       totalDurationSeconds: i === idx ? (totalElapsed ?? m.totalDurationSeconds) : m.totalDurationSeconds,
     };
   }
 
   if (idx >= 0 && next[idx].status !== 'aborted' && next[idx].status !== 'error') {
-    next[idx] = { ...pruneTransientCompaction(next[idx]), status: terminalStatus, retryAttempt: undefined, totalDurationSeconds: totalElapsed ?? next[idx].totalDurationSeconds };
+    next[idx] = { ...pruneTransientCompaction(next[idx]), status: terminalStatus, ...CLEAR_RETRY_STATE, totalDurationSeconds: totalElapsed ?? next[idx].totalDurationSeconds };
   } else if (idx >= 0) {
     const cleaned = pruneTransientCompaction(next[idx]);
     next[idx] = cleaned.totalDurationSeconds === undefined && totalElapsed ? { ...cleaned, totalDurationSeconds: totalElapsed } : cleaned;

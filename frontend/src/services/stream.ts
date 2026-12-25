@@ -1,7 +1,7 @@
 // Agent SSE stream: POST /stream with event normalization (AG-UI protocol events).
 
 import { BASE_URL } from './client';
-import type { ToolCall } from '@/types/chat';
+import type { RetryMeta, RetrySource, ToolCall } from '@/types/chat';
 import { extractToolMetadata } from '@/features/chat/components/work-log/toolTimeline';
 
 export interface StreamEventHandlers {
@@ -10,7 +10,7 @@ export interface StreamEventHandlers {
   onThinkingEnd?: () => void;
   onToolCall?: (tool: ToolCall) => void;
   onError?: (error: string, errorId?: string) => void;
-  onRetryAttempt?: (attempt: number, source?: 'provider' | 'connection') => void;
+  onRetryAttempt?: (attempt: number, source?: RetrySource, meta?: RetryMeta) => void;
   onCompaction?: (data: { type: string; trigger_reason?: string; summary?: string }) => void;
 }
 
@@ -108,6 +108,62 @@ function waitForOnline(signal?: AbortSignal): Promise<void> {
   });
 }
 
+const MAX_RETRY_AFTER_MS = 60_000;
+
+function parseRetryAfterMs(header: string | null): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (!trimmed) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(Math.max(0, dateMs - Date.now()), MAX_RETRY_AFTER_MS);
+  }
+  return null;
+}
+
+function computeReconnectDelayMs(attemptIndex: number, retryAfterMs: number | null): number {
+  if (retryAfterMs !== null) return retryAfterMs;
+  const base = 1000 * Math.pow(2, attemptIndex);
+  // ±20% jitter prevents synchronized reconnect spikes.
+  return Math.round(base * (0.8 + Math.random() * 0.4));
+}
+
+function isElectronEngineRestarting(): boolean {
+  if (typeof window === 'undefined') return false;
+  const status = window.electronAPI?.getBackendStatus?.()?.status;
+  return status === 'starting' || status === 'restarting';
+}
+
+function waitForBackendReady(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted || typeof window === 'undefined' || !isElectronEngineRestarting()) {
+    return Promise.resolve();
+  }
+  const subscribe = window.electronAPI?.onBackendStatus;
+  if (typeof subscribe !== 'function') return waitForRetry(1000, signal);
+  return new Promise((resolve) => {
+    let finished = false;
+    let cleanup = () => {};
+    const onAbort = () => cleanup();
+    const unsub = subscribe((st) => {
+      if (st?.status !== 'starting' && st?.status !== 'restarting') cleanup();
+    });
+    cleanup = () => {
+      if (finished) return;
+      finished = true;
+      if (typeof unsub === 'function') unsub();
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    // Re-check in case status transitioned between the initial check and subscribing.
+    if (!isElectronEngineRestarting()) cleanup();
+  });
+}
+
 function waitForRetry(delay: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
@@ -195,16 +251,19 @@ export async function streamQuery(
   });
 
   let responseReceived = false;
+  let inNetworkPhase = false;
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
 
     if (signal?.aborted) return;
+    inNetworkPhase = true;
     const response = await fetch(`${BASE_URL}/stream`, {
       method: "POST",
       headers,
       signal,
       body: requestBody(),
     });
+    inNetworkPhase = false;
     responseReceived = response.ok;
     if (response.ok && reattachAttempt > 0) onRetryAttempt?.(0, 'connection');
 
@@ -222,10 +281,14 @@ export async function streamQuery(
       } catch {}
       const err: any = new Error(msg);
       err.status = response.status;
+      err.retryAfterMs = parseRetryAfterMs(response.headers?.get?.('Retry-After') ?? null);
       throw err;
     }
 
-    if (!response.body) throw new TypeError("Stream response has no body");
+    if (!response.body) {
+      inNetworkPhase = true;
+      throw new TypeError("Stream response has no body");
+    }
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
@@ -237,8 +300,11 @@ export async function streamQuery(
       while (true) {
         let chunk: ReadableStreamReadResult<Uint8Array>;
         try {
+          inNetworkPhase = true;
           chunk = await reader.read();
+          inNetworkPhase = false;
         } catch (err) {
+          inNetworkPhase = false;
           if (terminalReceived) break;
           throw err;
         }
@@ -486,6 +552,8 @@ export async function streamQuery(
           // 9. Provider retry event — reset uncommitted partial stream buffer across retries
           else if (eventType === "RETRY") {
             const attempt = Number(event.attempt ?? data.attempt ?? 1);
+            const rawMax = Number(event.max_attempts ?? data.max_attempts);
+            const maxAttempts = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : undefined;
             for (const callId of Object.keys(toolCallNames)) {
               if (!completedToolIds.has(callId)) {
                 delete toolCallNames[callId];
@@ -493,7 +561,7 @@ export async function streamQuery(
               }
             }
             if (onRetryAttempt) {
-              onRetryAttempt(attempt, 'provider');
+              onRetryAttempt(attempt, 'provider', maxAttempts ? { maxAttempts } : undefined);
             }
           }
           if (Number.isFinite(eventSeq) && eventSeq > 0) {
@@ -506,30 +574,43 @@ export async function streamQuery(
       }
     }
   }
-  if (!terminalReceived) throw new TypeError("Stream ended before the run completed");
+  if (!terminalReceived) {
+    inNetworkPhase = true;
+    throw new TypeError("Stream ended before the run completed");
+  }
 } finally {
     if (signal?.aborted) finalizeRunningTools("cancelled");
   }
 } catch (err: any) {
     if (signal?.aborted) return; // User stopped the stream intentionally
-    onRetryAttempt?.(0);
+    onRetryAttempt?.(0, 'connection');
     console.warn("Error streaming query:", err);
 
+    const engineRestarting = isElectronEngineRestarting();
     // Detect WiFi / network disconnection with clear status messages
     const isOffline = typeof window !== 'undefined' && typeof navigator !== 'undefined' && !navigator.onLine;
-    const isFetchErr = err?.name === "TypeError" || 
-      String(err?.message || "").toLowerCase().includes("failed to fetch") ||
-      String(err?.message || "").toLowerCase().includes("networkerror");
+    const errMsgLower = String(err?.message || "").toLowerCase();
+    const isFetchErr =
+      (inNetworkPhase && err?.name === "TypeError") ||
+      errMsgLower.includes("failed to fetch") ||
+      errMsgLower.includes("networkerror");
 
     const isServerError = typeof err?.status === 'number' && err.status >= 500;
-    if ((isOffline || isFetchErr || isServerError) && reattachAttempt < MAX_STREAM_RETRY_ATTEMPTS) {
-      onRetryAttempt?.(reattachAttempt + 1);
-      if (isOffline) {
+    if ((engineRestarting || isOffline || isFetchErr || isServerError) && reattachAttempt < MAX_STREAM_RETRY_ATTEMPTS) {
+      const nextAttempt = reattachAttempt + 1;
+      if (engineRestarting) {
+        onRetryAttempt?.(nextAttempt, 'connection', { maxAttempts: MAX_STREAM_RETRY_ATTEMPTS, phase: 'restarting_engine' });
+        await waitForBackendReady(signal);
+      } else if (isOffline) {
+        onRetryAttempt?.(nextAttempt, 'connection', { maxAttempts: MAX_STREAM_RETRY_ATTEMPTS, phase: 'waiting_for_network' });
         await waitForOnline(signal);
       } else {
-        await waitForRetry(1000 * Math.pow(2, reattachAttempt), signal);
+        onRetryAttempt?.(nextAttempt, 'connection', { maxAttempts: MAX_STREAM_RETRY_ATTEMPTS, phase: 'backoff' });
+        const retryAfterMs = typeof err?.retryAfterMs === 'number' ? err.retryAfterMs : null;
+        await waitForRetry(computeReconnectDelayMs(reattachAttempt, retryAfterMs), signal);
       }
       if (signal?.aborted) return;
+      onRetryAttempt?.(nextAttempt, 'connection', { maxAttempts: MAX_STREAM_RETRY_ATTEMPTS, phase: 'connecting' });
       return streamQuery(
         sessionId,
         userMessage,
@@ -539,7 +620,7 @@ export async function streamQuery(
           client_request_id: clientRequestId,
           after_event_seq: lastEventSeq,
           reattach: Boolean(context?.reattach || responseReceived || lastEventSeq > 0),
-          _stream_reattach_attempt: reattachAttempt + 1,
+          _stream_reattach_attempt: nextAttempt,
         },
         signal,
         onStreamSequence,
@@ -549,7 +630,9 @@ export async function streamQuery(
 
     let formatted: string;
 
-    if (isOffline) {
+    if (engineRestarting) {
+      formatted = "The local agent engine stopped unexpectedly. Restarting or continuing will start from saved session history.";
+    } else if (isOffline) {
       formatted = "Network connection lost. Try Continue after the connection returns.";
     } else if (isFetchErr) {
       formatted = "Network connection interrupted. Try Continue to reconnect to the run.";

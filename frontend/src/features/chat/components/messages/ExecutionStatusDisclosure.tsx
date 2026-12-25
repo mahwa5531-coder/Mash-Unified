@@ -4,6 +4,7 @@ import React from 'react';
 import { Play } from 'lucide-react';
 import { classifyError } from '@/lib/errorClassification';
 import { MAX_STREAM_RETRY_ATTEMPTS } from '@/services/stream';
+import type { RetryPhase, RetrySource } from '@/types/chat';
 
 export interface ExecutionStatusDisclosureProps {
   status?: string;
@@ -11,6 +12,9 @@ export interface ExecutionStatusDisclosureProps {
   errorId?: string | null;
   totalDurationSeconds?: number;
   retryAttempt?: number;
+  retrySource?: RetrySource;
+  retryMaxAttempts?: number;
+  retryPhase?: RetryPhase;
   isLast?: boolean;
   isStreaming?: boolean;
   onRetry?: () => void;
@@ -22,6 +26,9 @@ export function ExecutionStatusDisclosure({
   error,
   errorId,
   retryAttempt,
+  retrySource,
+  retryMaxAttempts,
+  retryPhase,
   isLast,
   isStreaming,
   onRetry,
@@ -55,12 +62,29 @@ export function ExecutionStatusDisclosure({
     );
   }
 
-  // 2. Network Drop & Reconnection Lifecycle: While retrying (synced with MAX_STREAM_RETRY_ATTEMPTS)
-  if (retryAttempt && retryAttempt >= 1 && retryAttempt <= MAX_STREAM_RETRY_ATTEMPTS) {
+  // 2. Retry / Reconnection Lifecycle (distinct labels for engine, network, provider, and local stream)
+  let retryLabel: string | null = null;
+  if (retryPhase === 'restarting_engine') {
+    retryLabel = 'Restarting local agent engine...';
+  } else if (retryPhase === 'waiting_for_network') {
+    retryLabel = 'Waiting for internet connection...';
+  } else if (retryAttempt && retryAttempt >= 1) {
+    if (retrySource === 'provider') {
+      retryLabel = retryMaxAttempts && retryMaxAttempts > 0
+        ? `Retrying model request (${retryAttempt}/${retryMaxAttempts})...`
+        : `Retrying model request (attempt ${retryAttempt})...`;
+    } else {
+      const maxAttempts = retryMaxAttempts && retryMaxAttempts > 0 ? retryMaxAttempts : MAX_STREAM_RETRY_ATTEMPTS;
+      if (retryAttempt <= maxAttempts) {
+        retryLabel = `Reconnecting to current run (${retryAttempt}/${maxAttempts})...`;
+      }
+    }
+  }
+  if (retryLabel) {
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-sans my-1 select-none">
         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-        <span className="animate-silver-shine">Retrying ({retryAttempt}/{MAX_STREAM_RETRY_ATTEMPTS})...</span>
+        <span className="animate-silver-shine">{retryLabel}</span>
       </div>
     );
   }

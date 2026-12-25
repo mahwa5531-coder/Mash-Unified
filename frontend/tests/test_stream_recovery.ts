@@ -115,14 +115,89 @@ async function main() {
     assert.equal(calls[1].reattach, true, 'an acknowledged stream must only reattach');
 
     const retrySources: Array<string | undefined> = [];
+    const retryMetas: Array<{ maxAttempts?: number; phase?: string } | undefined> = [];
     globalThis.fetch = (async () => new Response(
-      frameForRetry({ type: 'RETRY', attempt: 2 }) + 'data: [DONE]\n\n',
+      frameForRetry({ type: 'RETRY', attempt: 2, max_attempts: 7 }) + 'data: [DONE]\n\n',
     )) as typeof fetch;
     function frameForRetry(event: object) { return `data: ${JSON.stringify(event)}\n\n`; }
     await streamQuery('session-provider-retry', '', {
-      onToken: () => {}, onRetryAttempt: (_attempt, source) => retrySources.push(source),
+      onToken: () => {}, onRetryAttempt: (_attempt, source, meta) => { retrySources.push(source); retryMetas.push(meta); },
     }, { client_request_id: 'provider-run' });
     assert.deepEqual(retrySources, ['provider']);
+    assert.equal(retryMetas[0]?.maxAttempts, 7);
+
+    // Retry-After: 0 on 503 should reconnect immediately without waiting exponential backoff.
+    let retryAfterCalls = 0;
+    const retryAfterStart = Date.now();
+    globalThis.fetch = (async () => {
+      retryAfterCalls += 1;
+      return retryAfterCalls === 1
+        ? new Response('{"detail":"Busy"}', { status: 503, headers: { 'Retry-After': '0' } })
+        : new Response('data: [DONE]\n\n', { status: 200 });
+    }) as typeof fetch;
+    await streamQuery('session-retry-after', 'hello', { onToken: () => {} }, { client_request_id: 'ra-run' });
+    assert.equal(retryAfterCalls, 2);
+    assert.ok(Date.now() - retryAfterStart < 500, 'Retry-After: 0 should bypass exponential backoff');
+
+    // Offline waiting emits waiting_for_network phase before waiting for online event.
+    const offlinePhases: Array<string | undefined> = [];
+    const originalWindow = (globalThis as any).window;
+    const onlineListeners: Array<() => void> = [];
+    let offlineAttempt = 0;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+    (globalThis as any).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        if (ev === 'online') {
+          onlineListeners.push(fn);
+          setTimeout(() => {
+            Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+            fn();
+          }, 10);
+        }
+      },
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    };
+    globalThis.fetch = (async () => {
+      offlineAttempt += 1;
+      if (offlineAttempt === 1) throw new TypeError('Failed to fetch');
+      return new Response('data: [DONE]\n\n', { status: 200 });
+    }) as typeof fetch;
+    await streamQuery('session-offline', 'hello', {
+      onToken: () => {},
+      onRetryAttempt: (_attempt, _source, meta) => { if (meta?.phase) offlinePhases.push(meta.phase); },
+    }, { client_request_id: 'offline-run' });
+    assert.ok(offlinePhases.includes('waiting_for_network'));
+    assert.equal(onlineListeners.length, 1);
+
+    // Electron sidecar restarting emits restarting_engine phase and waits for backend ready.
+    const enginePhases: Array<string | undefined> = [];
+    let engineStatus = 'restarting';
+    let engineAttempt = 0;
+    (globalThis as any).window = {
+      electronAPI: {
+        getBackendStatus: () => ({ status: engineStatus }),
+        onBackendStatus: (cb: (st: { status: string }) => void) => {
+          setTimeout(() => { engineStatus = 'ready'; cb({ status: 'ready' }); }, 10);
+          return () => {};
+        },
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    };
+    globalThis.fetch = (async () => {
+      engineAttempt += 1;
+      if (engineAttempt === 1) throw new TypeError('Failed to fetch');
+      return new Response('data: [DONE]\n\n', { status: 200 });
+    }) as typeof fetch;
+    await streamQuery('session-engine-restart', 'hello', {
+      onToken: () => {},
+      onRetryAttempt: (_attempt, _source, meta) => { if (meta?.phase) enginePhases.push(meta.phase); },
+    }, { client_request_id: 'engine-run' });
+    assert.ok(enginePhases.includes('restarting_engine'));
+    (globalThis as any).window = originalWindow;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
 
     const firstPostFailureCalls: Array<{ client_request_id: string; after_event_seq: number; reattach: boolean }> = [];
     let firstPostAttempt = 0;
