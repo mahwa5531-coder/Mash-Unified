@@ -319,7 +319,7 @@ export function useAgentMarkdownComponents({
       return (
         <td
           className={cn(
-            isRight && "font-mono tabular-nums whitespace-nowrap",
+            isRight && "tabular-nums whitespace-nowrap",
             alignClass,
             className
           )}
