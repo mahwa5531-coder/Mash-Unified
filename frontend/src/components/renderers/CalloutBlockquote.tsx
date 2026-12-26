@@ -116,9 +116,14 @@ export function CalloutBlockquote({ children }: { children?: React.ReactNode }) 
   }
 
   return (
-    <AuditCallout cite={citeText}>
+    <blockquote className="my-3.5 pl-4 border-l-2 border-zinc-300 dark:border-zinc-700 text-[14.5px] leading-[1.62] text-zinc-600 dark:text-zinc-300 select-text [&>p:first-child]:mt-0 [&>p:last-child]:mb-0 [&>p]:my-1.5">
       {bodyChildren}
-    </AuditCallout>
+      {citeText && (
+        <footer className="mt-1.5 text-[12px] text-zinc-500 dark:text-zinc-400 not-italic">
+          — {citeText}
+        </footer>
+      )}
+    </blockquote>
   );
 }
 

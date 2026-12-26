@@ -90,7 +90,7 @@ export const STATUS_VARIANT_MAP: Record<string, AuditCalloutVariant> = {
   'EXAMPLE': 'neutral',
   'HINT': 'info',
   'ABSTRACT': 'info',
-  'SUMMARY': 'info',
+  'SUMMARY': 'neutral',
   'DISCLOSURE': 'neutral',
   'OBSERVATION': 'neutral',
   'CARO 2020': 'neutral',

@@ -185,7 +185,7 @@ export function useAgentMarkdownComponents({
       }
 
       return (
-        <code {...props} className="bg-zinc-200/70 dark:bg-[#27272a]/90 text-zinc-800 dark:text-zinc-200 border border-transparent px-1.5 py-0.5 mx-0.5 rounded-[6px] font-mono text-[12px] font-medium break-all select-text align-baseline">
+        <code {...props} className="bg-zinc-100 dark:bg-white/[0.06] text-zinc-800 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/[0.08] px-1 py-px mx-0.5 rounded-[4px] font-mono text-[12.5px] break-all select-text align-baseline">
           {children}
         </code>
       );
@@ -198,10 +198,7 @@ export function useAgentMarkdownComponents({
 
     p({ children, node: _node, ...props }: any) {
       return (
-        <p className={isChat
-          ? "mb-2.5 text-[14.5px] leading-[1.62] text-zinc-800 dark:text-[#f4f4f6] last:mb-0 [li>&]:my-0 [li>&+p]:mt-1.5 [&+ul]:mt-1.5 [&+ol]:mt-1.5"
-          : "mb-2.5 text-[14.5px] leading-[1.62] text-zinc-800 dark:text-[#f4f4f6] last:mb-0 [li>&]:my-0 [li>&+p]:mt-1.5 [&+ul]:mt-1.5 [&+ol]:mt-1.5"
-        } {...props}>
+        <p className="mb-3 text-[14.5px] leading-[1.65] text-zinc-800 dark:text-[#f4f4f6] last:mb-0 [li>&]:my-0 [li>&+p]:mt-1.5 [&+ul]:mt-1.5 [&+ol]:mt-1.5" {...props}>
           {processTextNodes(children, onOpenFile)}
         </p>
       );
@@ -217,7 +214,7 @@ export function useAgentMarkdownComponents({
 
     ol({ children, node: _node, ...props }: any) {
       return (
-        <ol className="my-2.5 pl-7 list-decimal text-zinc-800 dark:text-[#f4f4f6] marker:font-mono marker:text-xs marker:text-zinc-400 dark:marker:text-zinc-300 space-y-2 [&_ul]:my-1.5 [&_ul]:pl-7 [&_ol]:my-1.5 [&_ol]:pl-7 [&>li]:font-semibold [&>li]:text-zinc-900 dark:[&>li]:text-white [&>li>p]:font-normal [&>li>p]:text-zinc-800 dark:[&>li>p]:text-[#f4f4f6] [&>li>ul]:font-normal [&>li>ul]:text-zinc-800 dark:[&>li>ul]:text-[#f4f4f6] [&>li>ul>li]:font-normal" {...props}>
+        <ol className="my-2.5 pl-6 list-decimal text-zinc-800 dark:text-[#f4f4f6] marker:font-mono marker:text-xs marker:text-zinc-400 dark:marker:text-zinc-500 space-y-1.5 [&_ul]:my-1.5 [&_ul]:pl-6 [&_ol]:my-1.5 [&_ol]:pl-6" {...props}>
           {children}
         </ol>
       );
@@ -349,7 +346,7 @@ export function useAgentMarkdownComponents({
                 el.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }
             }}
-            className="text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 underline underline-offset-2 cursor-pointer font-medium"
+            className="text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 hover:underline focus-visible:underline underline-offset-2 cursor-pointer"
             {...props}
           >
             {children}
